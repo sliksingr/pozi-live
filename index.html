@@ -1355,7 +1355,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v61</span>
+    <span class="site-ver" id="siteVer">v63</span>
   </div>
 
   <div class="nav-links">
@@ -1716,6 +1716,10 @@ html[data-theme="light"] .logo-l{display:initial}
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-p" id="projNew">+ New Project</button>
         <button class="btn btn-s" id="projBack" style="display:none">← All projects</button>
+        <!-- Sends the WHOLE project to someone else as their own copy. Sits beside Delete
+             rather than in the Photos panel, because unlike the client link this is not
+             about photos — it hands over the conversation, notes, list and all. -->
+        <button class="btn btn-s" id="projSendCopy" style="display:none">Send a Copy</button>
         <button class="btn btn-s" id="projDelete" style="display:none;border-color:rgba(var(--danger-rgb),.35);color:var(--danger-ink)">Delete Project</button>
       </div>
     </div>
@@ -2084,6 +2088,59 @@ html[data-theme="light"] .logo-l{display:initial}
 <!-- ═══ CLIENT SHARE (Contractor) ═══
      Same tokens and same buildr_project_shares rows as the app, so a link made on either
      surface opens the same share.html page. -->
+<!-- SEND A COPY. Different thing to the client link above: that one shows photos to
+     somebody without an account, read-only. This hands over the entire project as a
+     copy they own outright and can change however they like. Nothing syncs afterwards —
+     which is the point, and the sheet says so plainly rather than letting someone
+     discover it later. -->
+<div class="modal" id="sendCopyModal">
+  <div class="sheet">
+    <div class="sheet-head">
+      <button class="sheet-close" data-close="sendCopyModal">×</button>
+      <div class="sheet-kicker">Send a copy</div>
+      <div class="sheet-title">Hand this project to someone else.</div>
+      <p class="sheet-sub">They get their own full copy — conversation, Build Notes, item list and photos.</p>
+    </div>
+    <div class="sheet-body">
+      <div id="copySetup">
+        <p class="sheet-sub" style="margin-bottom:12px">They'll need a free POZi account. Once they open the link, the copy is theirs: anything they change stays on their side, and anything you change stays on yours.</p>
+        <label class="share-opt"><input type="checkbox" id="copyExpires" checked> Stop working after 30 days</label>
+        <p class="sheet-sub" style="margin-top:12px;font-size:12.5px">You keep your copy. If theirs gets into a mess, send the same link again and a fresh copy lands beside it.</p>
+        <div id="copyStatus" class="chat-status" style="margin-top:10px"></div>
+        <button class="btn btn-p" id="copyCreate" type="button" style="width:100%;margin-top:14px">Create Link</button>
+      </div>
+      <div id="copyResult" class="hidden">
+        <p class="sheet-sub" style="margin-bottom:8px">Your link is ready:</p>
+        <div id="copyLink" class="share-link"></div>
+        <div id="copyCopied" class="chat-status" style="margin-top:8px"></div>
+        <div class="field-row" style="margin-top:14px">
+          <button class="btn btn-s" id="copyRevoke" type="button">Turn Off Link</button>
+          <button class="btn btn-p" id="copyCopy" type="button">Copy Link</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- THE RECEIVING END. Shown when someone arrives on a ?handoff= link. It has to work
+     for a person who has never heard of POZi, so it explains what is about to happen
+     before asking them to make an account. -->
+<div class="modal" id="handoffModal">
+  <div class="sheet">
+    <div class="sheet-head">
+      <button class="sheet-close" data-close="handoffModal">×</button>
+      <div class="sheet-kicker">Shared with you</div>
+      <div class="sheet-title">A project is waiting for you.</div>
+      <p class="sheet-sub" id="handoffSub">Add it to your projects and you can pick up where they left off.</p>
+    </div>
+    <div class="sheet-body">
+      <div id="handoffStatus" class="chat-status" style="margin-bottom:10px"></div>
+      <button class="btn btn-p" id="handoffGo" type="button" style="width:100%">Add It to My Projects</button>
+      <p class="sheet-sub" style="margin-top:12px;font-size:12.5px">It becomes your own copy. Whatever you change is yours alone — the person who sent it won't see it, and they keep theirs.</p>
+    </div>
+  </div>
+</div>
+
 <div class="modal" id="shareModal">
   <div class="sheet">
     <div class="sheet-head">
@@ -2986,11 +3043,24 @@ html[data-theme="light"] .logo-l{display:initial}
   async function initAuth(){
     if (!sb) return;
     try {
+      // Read the handoff token BEFORE anything can navigate — it comes out of the URL
+      // immediately so a reload cannot claim the same project twice.
+      readHandoffToken();
+
       var out = await sb.auth.getSession();
       currentUser = out.data.session ? out.data.session.user : null;
+      // OFFERED BEFORE THE PLAN AND USAGE LOOKUPS, not after. Everything in this function
+      // sits inside one try/catch that swallows what it catches, so anything that throws
+      // above this line takes the rest of the line with it — and a recipient who was
+      // never even shown the sheet has no error to report and nothing to retry.
+      // The sheet only needs to know whether someone is signed in, which is already true.
+      offerHandoff();
       await loadPlan(); await refreshUsageStatus(); paintAccount();
       sb.auth.onAuthStateChange(async function(_e, session){
         currentUser = session ? session.user : null;
+        // Arriving on a handoff link signed out and then creating an account lands back
+        // here. The guards inside offerHandoff make a second call a no-op.
+        offerHandoff();
         await loadPlan(); await refreshUsageStatus(); paintAccount();
         if (document.getElementById('page-projects').classList.contains('active')) loadProjects();
       });
@@ -3713,6 +3783,7 @@ html[data-theme="light"] .logo-l{display:initial}
       // Reading it a second time here is how the two surfaces drifted apart.
       renderProjectChat();
       syncShareBtn();
+      syncSendCopyBtn();
 
       var notes = await sb.from('buildr_project_notes')
         .select('title,body,content,created_at,metadata').eq('project_id', id)
@@ -5165,6 +5236,205 @@ html[data-theme="light"] .logo-l{display:initial}
     }
   }
 
+  /* ── Send a copy of a whole project ────────────────────────────────────
+     Not the same feature as the client link above. That one shows photos to a
+     person with no account and never lets them change anything. This one hands
+     the entire project over as a COPY they own: conversation, Build Notes, item
+     list, searches and the photo files themselves.
+
+     Everything goes through copy-project.js because none of it can be done from
+     a browser. The recipient has no right to read the sender's rows, so only the
+     service role can read one person's project and write it into another's — and
+     that key never leaves the server. The browser's whole job here is to pass its
+     own access token so the function knows who is asking.                      */
+  var POZI_COPY_ENDPOINT = '/.netlify/functions/copy-project';
+  var _copyToken = null;
+
+  // Same gate as the client link: Contractor, or the unlimited test account.
+  function canSendCopy(){ return currentPlan === "pro" || isTestUnlimited(); }
+
+  function syncSendCopyBtn(){
+    var btn = $('projSendCopy');
+    if (!btn) return;
+    btn.style.display = (currentUser && activeProject && canSendCopy()) ? '' : 'none';
+  }
+
+  async function copyApi(body){
+    var sess = await sb.auth.getSession();
+    var token = sess && sess.data && sess.data.session ? sess.data.session.access_token : '';
+    if (!token) throw new Error('Sign in first.');
+    var res = await fetch(POZI_COPY_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify(body)
+    });
+    var out = await res.json().catch(function(){ return null; });
+    if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || 'That did not work. Try again in a moment.');
+    return out;
+  }
+
+  function showCopyLink(token){
+    _copyToken = token;
+    $('copyLink').textContent = location.origin + '/?handoff=' + token;
+    $('copySetup').classList.add('hidden');
+    $('copyResult').classList.remove('hidden');
+  }
+
+  async function openSendCopySheet(){
+    if (!currentUser || !activeProject) return;
+    _copyToken = null;
+    $('copyStatus').textContent = '';
+    $('copyCopied').textContent = '';
+    $('copyResult').classList.add('hidden');
+    $('copySetup').classList.remove('hidden');
+    openModal('sendCopyModal');
+  }
+
+  async function createCopyLink(){
+    var btn = $('copyCreate');
+    btn.disabled = true; btn.textContent = 'Creating…';
+    $('copyStatus').textContent = '';
+    try {
+      // The server mints the token, never the browser. It is the only thing between a
+      // stranger and the whole project, so the server decides what it is.
+      var out = await copyApi({
+        action: 'create',
+        project_id: activeProject,
+        expires: !!$('copyExpires').checked
+      });
+      showCopyLink(out.token);
+    } catch(e){
+      $('copyStatus').textContent = e.message || 'Could not create the link. Try again.';
+      $('copyStatus').className = 'chat-status err';
+    } finally {
+      btn.disabled = false; btn.textContent = 'Create Link';
+    }
+  }
+
+  async function copyCopyLink(){
+    try {
+      await navigator.clipboard.writeText($('copyLink').textContent);
+      $('copyCopied').textContent = 'Copied — paste it into a text or email.';
+      $('copyCopied').className = 'chat-status ok';
+    } catch(e){
+      $('copyCopied').textContent = 'Press and hold the link above to copy it.';
+      $('copyCopied').className = 'chat-status';
+    }
+  }
+
+  async function revokeCopyLink(){
+    if (!_copyToken) return;
+    var btn = $('copyRevoke');
+    btn.disabled = true; btn.textContent = 'Turning off…';
+    try {
+      await copyApi({ action: 'revoke', token: _copyToken });
+      _copyToken = null;
+      $('copyResult').classList.add('hidden');
+      $('copySetup').classList.remove('hidden');
+      $('copyStatus').textContent = 'Link turned off. Anyone who had it will get nothing.';
+      $('copyStatus').className = 'chat-status';
+    } catch(e){
+      $('copyStatus').textContent = e.message || 'Could not turn it off. Try again.';
+      $('copyStatus').className = 'chat-status err';
+    } finally {
+      btn.disabled = false; btn.textContent = 'Turn Off Link';
+    }
+  }
+
+  /* ── Receiving one ─────────────────────────────────────────────────────
+     Someone arrives on /?handoff=TOKEN. They may have no account and may never
+     have heard of POZi, so nothing is claimed automatically: the sheet explains
+     what is about to happen and they press the button.
+
+     THE TOKEN IS TAKEN OUT OF THE URL THE MOMENT IT IS READ. Leaving it there
+     means a reload or a back button claims the project a second time and quietly
+     creates a duplicate — and a link that lands in browser history is a link that
+     gets shared by accident.                                                   */
+  var _handoffToken = null;
+  var _handoffBusy = false;
+  var _handoffDone = false;
+
+  function readHandoffToken(){
+    var m = /[?&]handoff=([0-9a-f]{32})\b/i.exec(location.search || '');
+    if (!m) return;
+    _handoffToken = m[1].toLowerCase();
+    try {
+      var clean = location.pathname + location.search.replace(/([?&])handoff=[0-9a-f]{32}&?/i, '$1').replace(/[?&]$/, '');
+      // window.history, NOT history. Inside this IIFE `history` is the Foreman
+      // conversation array, so a bare `history.replaceState` is a TypeError on an array
+      // — the token would have stayed in the URL and a reload would have claimed the
+      // project a second time. Same scope trap that killed the theme code in v36.
+      window.history.replaceState(null, '', clean + location.hash);
+    } catch(e){ /* an old browser keeps the ugly URL; the guards below still hold */ }
+  }
+
+  // Called after the session is known and again whenever it changes, so arriving
+  // signed out and then signing up lands in the same place.
+  function offerHandoff(){
+    if (!_handoffToken || _handoffDone || _handoffBusy) return;
+    $('handoffStatus').textContent = '';
+    $('handoffStatus').className = 'chat-status';
+    // Signed in, there is one button and it does the thing. Signed out, the wording has
+    // to fit BOTH a stranger and someone who already has an account — a link like this
+    // reaches as many of the second as the first, and "Create a Free Account" tells a
+    // member they are in the wrong place.
+    $('handoffSub').textContent = currentUser
+      ? 'Add it to your projects and you can pick up where they left off.'
+      : 'Sign in — or create a free account — and you can pick up where they left off.';
+    $('handoffGo').textContent = currentUser ? 'Add It to My Projects' : 'Sign In to Add It';
+    openModal('handoffModal');
+  }
+
+  async function claimHandoff(){
+    if (!_handoffToken || _handoffBusy) return;
+
+    // Not signed in on THIS browser: send them to the account sheet and come back. The
+    // token is held in memory, so onAuthStateChange reopens this sheet the moment they
+    // are in, whichever way they got there.
+    //
+    // SIGN-IN MODE, NOT SIGN-UP. Signing into the app does not sign you into Safari, so
+    // the most common person at this point is a member who simply is not signed in here.
+    // The sign-in screen carries a full-width Create Account button, so it reads right
+    // for a stranger too; sign-up mode made a member hunt for the smaller "Already have
+    // an account?" line underneath.
+    if (!currentUser){
+      closeModal('handoffModal');
+      setAuthMode('signin');
+      openModal('authModal');
+      var sub = $('authSub');
+      if (sub) sub.textContent = 'Sign in — or create a free account — and the project shared with you will be added to it.';
+      return;
+    }
+
+    _handoffBusy = true;
+    var btn = $('handoffGo');
+    btn.disabled = true; btn.textContent = 'Copying…';
+    $('handoffStatus').textContent = 'Copying the project across. Photos can take a moment.';
+    $('handoffStatus').className = 'chat-status';
+    try {
+      var out = await copyApi({ action: 'claim', token: _handoffToken });
+      // Claimed once and only once. Clearing the token before anything else means a
+      // double-tap or a re-render cannot produce a second copy.
+      _handoffDone = true;
+      _handoffToken = null;
+      closeModal('handoffModal');
+      showPage('projects');
+      await loadProjects();
+      await openProject(out.project_id);
+      setStatus(out.partial
+        ? ('Added "' + out.name + '". ' + out.photos + ' photos came across and ' +
+           out.photos_skipped + ' did not — ask them to send the link again for the rest.')
+        : ('Added "' + out.name + '" to your projects.'), out.partial ? 'err' : 'ok');
+    } catch(e){
+      $('handoffStatus').textContent = e.message || 'Could not add that project. Try again in a moment.';
+      $('handoffStatus').className = 'chat-status err';
+    } finally {
+      _handoffBusy = false;
+      btn.disabled = false;
+      btn.textContent = currentUser ? 'Add It to My Projects' : 'Sign In to Add It';
+    }
+  }
+
   async function revokeShareLink(){
     if (!_shareToken) return;
     var btn = $('shareRevoke');
@@ -6206,6 +6476,11 @@ html[data-theme="light"] .logo-l{display:initial}
       if (!thumb) return;
       openPhotoViewer(parseInt(thumb.getAttribute('data-photo-index'), 10) || 0);
     });
+    $('projSendCopy').addEventListener('click', openSendCopySheet);
+    $('copyCreate').addEventListener('click', createCopyLink);
+    $('copyCopy').addEventListener('click', copyCopyLink);
+    $('copyRevoke').addEventListener('click', revokeCopyLink);
+    $('handoffGo').addEventListener('click', claimHandoff);
     $('projShare').addEventListener('click', openShareSheet);
     $('shareCreate').addEventListener('click', createShareLink);
     $('shareCopy').addEventListener('click', copyShareLink);
