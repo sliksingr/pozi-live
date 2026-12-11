@@ -1105,6 +1105,30 @@ body.sheet-locked{overflow:hidden}
 .panel-scroll{max-height:400px;overflow-y:auto;padding-right:4px}
 .note-block{padding:16px 0;border-bottom:1px solid var(--border)}
 
+/* DIAGRAMS.
+   The drawing arrives as finished SVG from buildr-diagram.js, already in POZi's
+   colours, so there is nothing to theme here — these rules are only the frame around
+   it. Identical to the app's, deliberately: one feature, one look. */
+.diag-strip{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
+.diag-card{border:1px solid var(--border);border-radius:14px;overflow:hidden;
+  background:#0f0f1a;margin-bottom:12px;cursor:pointer}
+.diag-card svg{display:block;width:100%;height:auto}
+.diag-cap{display:flex;justify-content:space-between;align-items:center;gap:10px;
+  padding:9px 12px;border-top:1px solid var(--border);font-size:12.5px;color:var(--muted)}
+.diag-cap strong{color:var(--text);font-weight:700;font-size:13px}
+/* Amber, not red: a schematic is not an error, it is a drawing nobody has measured
+   yet — and the person has to be able to tell at a glance which one they have. */
+.diag-flag{color:#ffd166;font-weight:700;white-space:nowrap}
+.diag-flag.ok{color:var(--green)}
+.diag-toolbar{display:flex;gap:8px;align-items:center;padding:10px 0 12px;flex-wrap:wrap}
+.diag-zoom{font-size:12px;color:var(--muted);min-width:46px}
+.diag-stage{overflow:auto;background:#0f0f1a;padding:12px;border-radius:12px;
+  border:1px solid var(--border);max-height:62vh;-webkit-overflow-scrolling:touch}
+.diag-stage svg{display:block;height:auto}
+.measure-box{width:100%;background:rgba(var(--raise-rgb),.04);color:var(--text);
+  border:1px solid var(--border);border-radius:12px;padding:12px;font-size:15px;
+  font-family:inherit;line-height:1.5;resize:vertical}
+
 /* The revision history above the Build Notes. Collapsed by default, because the current
    state of the job is what you open the notes for — the history is for the one time
    somebody asks why a decision went the way it did. Same markup and class names as the
@@ -1355,7 +1379,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v63</span>
+    <span class="site-ver" id="siteVer">v64</span>
   </div>
 
   <div class="nav-links">
@@ -2088,6 +2112,52 @@ html[data-theme="light"] .logo-l{display:initial}
 <!-- ═══ CLIENT SHARE (Contractor) ═══
      Same tokens and same buildr_project_shares rows as the app, so a link made on either
      surface opens the same share.html page. -->
+<!-- DIAGRAM VIEWER. Zoom is explicit rather than pinch so it behaves the same here as it
+     does in the app, where the viewport blocks pinch entirely. One feature, one set of
+     controls, whichever surface you are on. -->
+<div class="modal" id="diagramModal">
+  <div class="sheet">
+    <div class="sheet-head">
+      <button class="sheet-close" data-close="diagramModal">×</button>
+      <div class="sheet-kicker" id="diagKicker">Diagram</div>
+      <div class="sheet-title" id="diagTitle">Plan view</div>
+    </div>
+    <div class="sheet-body">
+      <div class="diag-toolbar">
+        <button class="btn btn-s" type="button" id="diagOut">&minus;</button>
+        <button class="btn btn-s" type="button" id="diagFit">Fit</button>
+        <button class="btn btn-s" type="button" id="diagIn">+</button>
+        <span class="diag-zoom" id="diagZoomLabel">100%</span>
+        <button class="btn btn-s" type="button" id="diagMeasure">Add measurements</button>
+      </div>
+      <div class="diag-stage" id="diagStage"></div>
+    </div>
+  </div>
+</div>
+
+<!-- MEASUREMENTS. The second half of the staged flow: a schematic goes up instantly from
+     what Foreman already knows, and this is where the tape measure comes back in. Free
+     text on purpose — a form with "width" and "length" would be wrong the moment a bed
+     bulges round a downspout. -->
+<div class="modal" id="measureModal">
+  <div class="sheet">
+    <div class="sheet-head">
+      <button class="sheet-close" data-close="measureModal">×</button>
+      <div class="sheet-kicker">Redraw to scale</div>
+      <div class="sheet-title">What did you measure?</div>
+      <p class="sheet-sub">Write it however you took it. Foreman will redraw this to scale with a scale bar.</p>
+    </div>
+    <div class="sheet-body">
+      <textarea id="measureText" class="measure-box" rows="5" placeholder="Bed is 18 ft 4 in long and 6 ft deep. Downspout is 4 ft from the left end. Walk runs the full length."></textarea>
+      <div id="measureStatus" class="chat-status" style="margin-top:8px"></div>
+      <div class="field-row" style="margin-top:14px">
+        <button class="btn btn-s" type="button" id="measureCancel">Cancel</button>
+        <button class="btn btn-p" type="button" id="measureGo">Redraw to Scale</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- SEND A COPY. Different thing to the client link above: that one shows photos to
      somebody without an account, read-only. This hands over the entire project as a
      copy they own outright and can change however they like. Nothing syncs afterwards —
@@ -3800,12 +3870,17 @@ html[data-theme="light"] .logo-l{display:initial}
 
       $('projNoteCount').textContent = nrows.length ? nrows.length + ' notes' : '';
       var revs = (nrows[0] && nrows[0].metadata && nrows[0].metadata.revisions) || [];
-      $('projNotes').innerHTML = nrows.length
+
+      // Diagrams sit above the written notes: same panel, because a diagram IS the notes
+      // drawn rather than written.
+      await loadDiagramsWeb(id);
+      $('projNotes').innerHTML = diagramStripHtml() + (nrows.length
         ? revisionsHtml(revs) + nrows.map(function(n){
             var head = n.title ? '<div class="nh">' + escapeHtml(n.title) + '</div>' : '';
             return '<div class="note-block">' + head + renderForemanHtml(n.body || n.content || '') + '</div>';
           }).join('')
-        : 'No Build Notes yet. Ask Foreman to build the plan and they will appear here.';
+        : '<div class="note-block">No Build Notes yet. Ask Foreman to build the plan and they will appear here.</div>');
+      wireDiagramCards();
 
       var lists = await sb.from('buildr_project_item_lists').select('id').eq('project_id', id).limit(5);
       var listIds = ((lists && lists.data) || []).map(function(x){ return x.id; });
@@ -5236,6 +5311,161 @@ html[data-theme="light"] .logo-l{display:initial}
     }
   }
 
+  /* ── Diagrams ──────────────────────────────────────────────────────────
+     A diagram is the Build Notes drawn instead of written, so it lives in the
+     same panel. Foreman already knows the plants, the spacings and the depths;
+     this turns that into an overhead plan you can work from.
+
+     NOTHING HERE DRAWS. The SVG arrives finished from buildr-diagram.js. One
+     renderer on the server serves this page and the app, so the two cannot
+     drift — the recurring problem in this codebase — and the drawing can be
+     improved any day without waiting for an app release.
+
+     Reading is a plain Supabase select: the table's RLS lets a person read
+     their own diagrams, so there is no reason to pay for a round trip through
+     a function to list them. Only GENERATING goes to the server, because only
+     the server has the model key.                                            */
+  var POZI_DIAGRAM_ENDPOINT = '/.netlify/functions/buildr-diagram';
+  var _diagrams = [];
+  var _diagZoom = 1, _diagBaseW = 900;
+
+  async function loadDiagramsWeb(pid){
+    try {
+      var r = await sb.from('buildr_project_diagrams')
+        .select('id,title,to_scale,created_at,svg')
+        .eq('project_id', pid).order('created_at', { ascending:false }).limit(20);
+      _diagrams = (r && r.data) || [];
+    } catch(e){ _diagrams = []; }
+    return _diagrams;
+  }
+
+  function diagramStripHtml(){
+    var cards = _diagrams.map(function(d){
+      return '<div class="diag-card" data-diag="' + d.id + '">' + d.svg +
+        '<div class="diag-cap"><strong>' + escapeHtml(d.title || 'Plan view') + '</strong>' +
+        '<span class="diag-flag' + (d.to_scale ? ' ok' : '') + '">' +
+        (d.to_scale ? 'To scale' : 'Schematic') + '</span></div></div>';
+    }).join('');
+    // The button is here whether or not a diagram exists yet — hiding it until there is
+    // one would make the first one impossible to get.
+    return '<div class="diag-strip">' +
+             '<button class="btn btn-p" type="button" id="diagMakeBtn">Make a Diagram</button>' +
+             '<span class="sheet-sub" style="font-size:12.5px;margin:0">Overhead plan view of this job.</span>' +
+           '</div><div id="diagStatus" class="chat-status" style="margin-bottom:10px"></div>' + cards;
+  }
+
+  function wireDiagramCards(){
+    var make = $('diagMakeBtn');
+    if (make) make.onclick = function(){ makeDiagramWeb(''); };
+    var host = $('projNotes');
+    if (!host) return;
+    host.querySelectorAll('.diag-card').forEach(function(el){
+      el.onclick = function(){ openDiagramWeb(el.getAttribute('data-diag')); };
+    });
+  }
+
+  async function makeDiagramWeb(measurements){
+    if (!activeProject) return;
+    var btn = $('diagMakeBtn');
+    if (btn){ btn.disabled = true; btn.textContent = 'Drawing…'; }
+    try {
+      var sess = await sb.auth.getSession();
+      var token = sess && sess.data && sess.data.session ? sess.data.session.access_token : '';
+      if (!token) throw new Error('Sign in first.');
+      var res = await fetch(POZI_DIAGRAM_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ action:'generate', project_id: activeProject, measurements: measurements || '' })
+      });
+      var out = await res.json().catch(function(){ return null; });
+      if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || "Couldn't draw that. Try again in a moment.");
+      await loadDiagramsWeb(activeProject);
+      repaintDiagrams();
+      openDiagramWeb(out.id);   // you asked for a drawing, so look at the drawing
+    } catch(e){
+      var slot = $('diagStatus');
+      if (slot){ slot.textContent = e.message || "Couldn't draw that."; slot.className = 'chat-status err'; }
+    } finally {
+      if ($('diagMakeBtn')){ $('diagMakeBtn').disabled = false; $('diagMakeBtn').textContent = 'Make a Diagram'; }
+    }
+  }
+
+  // Redraws just the diagram part of the notes panel, leaving the notes themselves alone.
+  function repaintDiagrams(){
+    var host = $('projNotes');
+    if (!host) return;
+    var old = host.querySelector('.diag-strip');
+    var tail = '';
+    if (old){
+      // Everything after the existing strip, status line and cards is the notes.
+      var kids = Array.prototype.slice.call(host.children);
+      var start = kids.findIndex(function(k){ return k.classList.contains('diag-strip'); });
+      var end = start;
+      while (end + 1 < kids.length &&
+             (kids[end+1].id === 'diagStatus' || kids[end+1].classList.contains('diag-card'))) end++;
+      tail = kids.slice(end + 1).map(function(k){ return k.outerHTML; }).join('');
+    } else {
+      tail = host.innerHTML;
+    }
+    host.innerHTML = diagramStripHtml() + tail;
+    wireDiagramCards();
+  }
+
+  function applyDiagZoom(){
+    var svg = $('diagStage').querySelector('svg');
+    if (!svg) return;
+    svg.style.width = Math.round(_diagBaseW * _diagZoom) + 'px';
+    $('diagZoomLabel').textContent = Math.round(_diagZoom * 100) + '%';
+  }
+
+  function fitDiagram(){
+    var stage = $('diagStage'), svg = stage.querySelector('svg');
+    if (!svg) return;
+    // Never past 100%: blowing a 900px drawing up to fill a desktop only makes it soft.
+    _diagZoom = Math.min(1, (stage.clientWidth - 24) / _diagBaseW);
+    applyDiagZoom();
+  }
+
+  function openDiagramWeb(id){
+    var d = null;
+    for (var i = 0; i < _diagrams.length; i++) if (_diagrams[i].id === id) d = _diagrams[i];
+    if (!d) d = _diagrams[0];
+    if (!d) return;
+    $('diagKicker').textContent = d.to_scale ? 'Drawn to your measurements' : 'Schematic — not to scale';
+    $('diagTitle').textContent = d.title || 'Plan view';
+    $('diagStage').innerHTML = d.svg;
+    var svg = $('diagStage').querySelector('svg');
+    var vb = svg && svg.getAttribute('viewBox');
+    _diagBaseW = vb ? (Number(vb.split(/\s+/)[2]) || 900) : 900;
+    $('diagMeasure').textContent = d.to_scale ? 'Redraw with new measurements' : 'Add measurements';
+    openModal('diagramModal');
+    setTimeout(fitDiagram, 30);   // the stage has no width until the sheet is on screen
+  }
+
+  function wireDiagrams(){
+    $('diagIn').addEventListener('click', function(){ _diagZoom = Math.min(4, _diagZoom * 1.35); applyDiagZoom(); });
+    $('diagOut').addEventListener('click', function(){ _diagZoom = Math.max(0.15, _diagZoom / 1.35); applyDiagZoom(); });
+    $('diagFit').addEventListener('click', fitDiagram);
+    $('diagMeasure').addEventListener('click', function(){
+      $('measureText').value = '';
+      $('measureStatus').textContent = '';
+      $('measureStatus').className = 'chat-status';
+      openModal('measureModal');
+    });
+    $('measureCancel').addEventListener('click', function(){ closeModal('measureModal'); });
+    $('measureGo').addEventListener('click', async function(){
+      var text = $('measureText').value.trim();
+      if (!text){
+        $('measureStatus').textContent = 'Tell Foreman at least the length and depth.';
+        $('measureStatus').className = 'chat-status err';
+        return;
+      }
+      closeModal('measureModal');
+      closeModal('diagramModal');
+      await makeDiagramWeb(text);
+    });
+  }
+
   /* ── Send a copy of a whole project ────────────────────────────────────
      Not the same feature as the client link above. That one shows photos to a
      person with no account and never lets them change anything. This one hands
@@ -6476,6 +6706,7 @@ html[data-theme="light"] .logo-l{display:initial}
       if (!thumb) return;
       openPhotoViewer(parseInt(thumb.getAttribute('data-photo-index'), 10) || 0);
     });
+    wireDiagrams();
     $('projSendCopy').addEventListener('click', openSendCopySheet);
     $('copyCreate').addEventListener('click', createCopyLink);
     $('copyCopy').addEventListener('click', copyCopyLink);
