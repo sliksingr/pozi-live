@@ -1379,7 +1379,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v64</span>
+    <span class="site-ver" id="siteVer">v65</span>
   </div>
 
   <div class="nav-links">
@@ -1653,6 +1653,15 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="chat-save-row hidden" id="homePlanRow">
         <button class="btn btn-p" id="homeBuildPlan">Build the Plan →</button>
         <span class="chat-save-hint">Writes Build Notes and the item list into this project.</span>
+      </div>
+
+      <!-- Offered on two triggers: Foreman answered a request for a drawing with its fixed
+           line, or a plan already exists and there is a laid-out job worth drawing. The
+           second is deliberately generous while the feature is new — nobody finds a button
+           they do not know about. -->
+      <div class="chat-save-row hidden" id="homeDiagRow">
+        <button class="btn btn-s" id="homeMakeDiagram">Make a Diagram →</button>
+        <span class="chat-save-hint">An overhead plan view, kept with this project.</span>
       </div>
 
       <div class="chat-guest-note hidden" id="chatGuestNote">Foreman needs a free account to save your projects.</div>
@@ -5339,19 +5348,41 @@ html[data-theme="light"] .logo-l{display:initial}
     return _diagrams;
   }
 
+  function diagramCardHtml(d){
+    return '<div class="diag-card" data-diag="' + d.id + '">' + d.svg +
+      '<div class="diag-cap"><strong>' + escapeHtml(d.title || 'Plan view') + '</strong>' +
+      '<span class="diag-flag' + (d.to_scale ? ' ok' : '') + '">' +
+      (d.to_scale ? 'To scale' : 'Schematic') + '</span></div></div>';
+  }
+
   function diagramStripHtml(){
-    var cards = _diagrams.map(function(d){
-      return '<div class="diag-card" data-diag="' + d.id + '">' + d.svg +
-        '<div class="diag-cap"><strong>' + escapeHtml(d.title || 'Plan view') + '</strong>' +
-        '<span class="diag-flag' + (d.to_scale ? ' ok' : '') + '">' +
-        (d.to_scale ? 'To scale' : 'Schematic') + '</span></div></div>';
-    }).join('');
+    // NOTHING IS EVER OVERWRITTEN — a redraw is a new diagram and the old one stays. But
+    // every version shown full size turns a project into a wall of pictures, so only the
+    // newest is open and the rest fold away. Same shape as the revision history above the
+    // Build Notes, on purpose: one pattern for "current thing plus its history".
+    var cards = '';
+    if (_diagrams.length){
+      cards = diagramCardHtml(_diagrams[0]);
+      var older = _diagrams.slice(1);
+      if (older.length){
+        cards += '<details class="rev-wrap">' +
+                   '<summary class="rev-head">Earlier versions &middot; ' + older.length + '</summary>' +
+                   '<div style="padding:12px">' + older.map(diagramCardHtml).join('') + '</div>' +
+                 '</details>';
+      }
+    }
     // The button is here whether or not a diagram exists yet — hiding it until there is
-    // one would make the first one impossible to get.
+    // one would make the first one impossible to get. The line under it is the
+    // instructions, living on the page rather than only in whatever Foreman said in chat.
     return '<div class="diag-strip">' +
              '<button class="btn btn-p" type="button" id="diagMakeBtn">Make a Diagram</button>' +
              '<span class="sheet-sub" style="font-size:12.5px;margin:0">Overhead plan view of this job.</span>' +
-           '</div><div id="diagStatus" class="chat-status" style="margin-bottom:10px"></div>' + cards;
+           '</div>' +
+           '<div class="sheet-sub" style="font-size:12.5px;margin:0 0 10px">' +
+             'Each one is kept — a redraw never replaces the last. Open a diagram and tap ' +
+             '<strong>Add measurements</strong> to have it drawn to scale.' +
+           '</div>' +
+           '<div id="diagStatus" class="chat-status" style="margin-bottom:10px"></div>' + cards;
   }
 
   function wireDiagramCards(){
@@ -6298,7 +6329,24 @@ html[data-theme="light"] .logo-l{display:initial}
       hint.textContent = 'Writes Build Notes and the item list into this project.';
       row.classList.toggle('hidden', !(ready && homeProjectId));
     }
+    // Called from here rather than from each of the four places that paint the plan CTA:
+    // the two rows sit together and are decided by the same conversation, so one call site
+    // means they can never disagree about whether to be on screen.
+    maybeShowHomeDiagCta();
     paintPlanCtaNote(null);
+  }
+
+  // The chat-side offer. Shown when Foreman answered a request for a drawing with its
+  // fixed line, or when a plan exists — and only inside a project, because a diagram
+  // needs somewhere to live.
+  function maybeShowHomeDiagCta(){
+    var row = $('homeDiagRow');
+    if (!row) return;
+    var last = history.length ? history[history.length - 1] : null;
+    var asked = last && last.role === 'assistant' &&
+                /tap Make a Diagram|Ready to draw it/i.test(last.text || '');
+    var worthIt = asked || Number(homePlannedTurns) > 0;
+    row.classList.toggle('hidden', !(worthIt && homeProjectId && currentUser));
   }
 
   // The same decision on the Projects panel button, from the same numbers — the panel and
@@ -6707,6 +6755,23 @@ html[data-theme="light"] .logo-l{display:initial}
       openPhotoViewer(parseInt(thumb.getAttribute('data-photo-index'), 10) || 0);
     });
     wireDiagrams();
+    // The chat-side offer lands you where diagrams live, then draws — same destination as
+    // the Build Notes button, so there is one place a diagram ever appears.
+    $('homeMakeDiagram').addEventListener('click', async function(){
+      if (!homeProjectId || !currentUser) return;
+      var btn = $('homeMakeDiagram');
+      btn.disabled = true; btn.textContent = 'Drawing…';
+      try {
+        closeChatSheet();
+        showPage('projects');
+        await openProject(homeProjectId);
+        var notes = $('projNotes');
+        if (notes && notes.scrollIntoView) notes.scrollIntoView({ behavior:'smooth', block:'center' });
+        await makeDiagramWeb('');
+      } finally {
+        btn.disabled = false; btn.textContent = 'Make a Diagram →';
+      }
+    });
     $('projSendCopy').addEventListener('click', openSendCopySheet);
     $('copyCreate').addEventListener('click', createCopyLink);
     $('copyCopy').addEventListener('click', copyCopyLink);
