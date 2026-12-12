@@ -24,7 +24,15 @@
 })();
 </script>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<!-- interactive-widget=resizes-content is what keeps the chat header on screen while
+     the keyboard is up. By default iOS shrinks only the VISUAL viewport, leaves the layout
+     viewport at full height, then scrolls the page to reveal the focused input — which
+     drags a position:fixed overlay upward and takes its header, and its ×, off the top of
+     what you can actually see. resizes-content shrinks the LAYOUT viewport instead, so a
+     fixed inset:0 sheet is exactly the space above the keyboard and its header stays put.
+     Safari honours this from iOS 17.4; older versions ignore the token and behave as they
+     do today, which is why the autofocus was removed as well rather than relying on it. -->
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>POZi — Plan it. Price it. Build it.</title>
 
 <meta name="description" content="POZi Foreman plans your project and works out real quantities and cut lists. POZi organizes it — notes, lists, and photos in one place — and sources the materials from retailers near you.">
@@ -919,7 +927,7 @@ footer{border-top:1px solid var(--border);background:var(--bg-deep);padding:34px
    character at one width instead of two. */
 .foreman-launch{display:none}
 .fh-right{display:flex;align-items:center;gap:10px;flex:0 0 auto}
-.sheet-x,.chat-x{display:none}
+.sheet-x{display:none}
 
 @media(max-width:1024px){
   .foreman-launch{
@@ -988,11 +996,13 @@ footer{border-top:1px solid var(--border);background:var(--bg-deep);padding:34px
 
      The label is hidden with font-size:0 and the arrow drawn in ::after, so there is no
      second copy of the text in JS that could fall out of step with the markup. */
+  /* Was 46px, squeezed next to a redundant close button. With that gone the primary
+     action gets the room — same 56px as the app. */
   .foreman-shell.sheet-open .chat-send{
-    flex:0 0 auto;width:46px;height:46px;min-height:46px;padding:0;
+    flex:0 0 auto;width:56px;height:56px;min-height:56px;padding:0;
     border-radius:50%;font-size:0;display:flex;align-items:center;justify-content:center}
   .foreman-shell.sheet-open .chat-send::after{
-    content:'\27A4';font-size:18px;line-height:1;color:var(--on-green)}
+    content:'\27A4';font-size:21px;line-height:1;color:var(--on-green)}
   .foreman-shell.sheet-open .chat-status,
   .foreman-shell.sheet-open .chat-save-row,
   .foreman-shell.sheet-open .chat-guest-note{flex:0 0 auto;margin:0;padding:8px 14px}
@@ -1003,13 +1013,12 @@ footer{border-top:1px solid var(--border);background:var(--bg-deep);padding:34px
     width:34px;height:34px;border-radius:999px;border:1px solid var(--border);
     background:transparent;color:var(--text);font-size:21px;line-height:1;cursor:pointer;flex:0 0 auto
   }
-  .chat-cam,.chat-x{
+  .chat-cam{
     display:flex;align-items:center;justify-content:center;
     width:42px;height:42px;flex:0 0 auto;border-radius:12px;
     border:1px solid var(--border);background:rgba(var(--raise-rgb),.04);
     color:var(--text);font-size:16px;cursor:pointer
   }
-  .chat-x{color:var(--muted)}
 }
 /* Locks the page behind an open sheet so a swipe never scrolls the marketing copy
    underneath the conversation. */
@@ -1114,6 +1123,51 @@ body.sheet-locked{overflow:hidden}
 .detail-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:18px;align-items:start}
 .detail-col{display:grid;gap:16px}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:20px;padding:22px}
+
+/* ── A PANEL AS ITS OWN SCREEN ─────────────────────────────────────────────
+   The app opens each category full screen and you X out of it. The website scrolled to a
+   section instead, so Continue-conversation behaved one way and the other three behaved
+   another, with the chat always sitting on top of whatever you came to read.
+   This makes all four the same, and the app is the one being matched.
+   PROMOTED, NOT RE-RENDERED. The panel itself becomes the sheet — same element, same
+   content, drawn by the same code that already fills it. Nothing here renders a second
+   copy of notes, items or photos, so there is still one renderer and one place each
+   thing is written. It also fixes Build Notes feeling cramped: .panel-scroll caps at
+   400px, which is right for an overview and wrong when you are reading. */
+.panel-fs-head{display:none}
+.panel.fs{
+  position:fixed;inset:0;z-index:1100;margin:0;border:0;border-radius:0;
+  overflow-y:auto;-webkit-overflow-scrolling:touch;
+  padding:calc(env(safe-area-inset-top, 0px) + 18px) 18px
+          calc(env(safe-area-inset-bottom, 0px) + 28px)}
+.panel.fs .panel-h{display:none}
+.panel.fs .panel-scroll{max-height:none}
+/* Same reasoning as .panel-scroll: 440px is right in the column, wrong full screen. */
+.panel.fs .chat-stream,
+.panel.fs #projChat{max-height:none}
+.panel.fs .panel-fs-head{
+  display:block;position:relative;padding:0 54px 16px 0;margin-bottom:16px;
+  border-bottom:1px solid var(--border)}
+.panel-fs-kick{font-family:var(--fh);font-weight:800;font-size:11px;letter-spacing:1.8px;
+  text-transform:uppercase;color:var(--green);margin-bottom:6px;min-height:13px}
+.panel-fs-title{font-family:var(--fh);font-weight:800;font-size:30px;letter-spacing:-.6px;
+  line-height:1.05;color:var(--text)}
+.panel-fs-x{position:absolute;top:-4px;right:0;width:42px;height:42px;border-radius:50%;
+  display:flex;align-items:center;justify-content:center;font-size:17px;
+  border:1px solid var(--border);background:rgba(var(--raise-rgb),.05);color:var(--text);
+  cursor:pointer}
+.panel-fs-x:hover{border-color:rgba(var(--green-rgb),.45);color:var(--green)}
+/* The page behind must not scroll under the sheet. */
+body.panel-open{overflow:hidden}
+.panel-expand{width:30px;height:30px;flex:0 0 auto;border-radius:9px;
+  display:flex;align-items:center;justify-content:center;
+  border:1px solid var(--border);background:rgba(var(--raise-rgb),.04);
+  color:var(--dim);cursor:pointer}
+.panel-expand:hover{border-color:rgba(var(--green-rgb),.4);color:var(--green)}
+/* With three children — label, count, expand — space-between would strand the count in
+   the middle. Pushing the label right with auto margin keeps the two-child panels looking
+   exactly as they did and groups the rest at the right. */
+.panel-h > span:first-child{margin-right:auto}
 .panel-h{
   display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;
   font-family:var(--fh);font-weight:800;font-size:11px;letter-spacing:1.8px;text-transform:uppercase;color:var(--green);
@@ -1405,6 +1459,11 @@ html[data-theme="light"] .logo-l{display:initial}
   font-family:var(--fb);font-size:13px;font-weight:600;
   color:var(--dim);text-align:center;cursor:pointer}
 .danger-link:hover,.danger-link:active{color:var(--danger);background:rgba(var(--danger-rgb),.08)}
+/* A destructive action should not look like a peer of the routine ones — the same rule
+   that moved Delete my account off the nav row. Muted rather than alarming: this is a
+   legitimate thing to do, it just should not be the easiest button to hit by accident. */
+.diag-del{border-color:rgba(var(--danger-rgb),.3)!important;color:var(--danger)!important}
+.diag-del:hover{background:rgba(var(--danger-rgb),.1)!important}
 
 /* ── MOBILE MENU, HYBRID LAYOUT ──────────────────────────────────────────────
    Everything on one screen at 390px. Six full-width nav rows used to push the
@@ -1484,7 +1543,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v74</span>
+    <span class="site-ver" id="siteVer">v78</span>
   </div>
 
   <div class="nav-links">
@@ -1751,7 +1810,11 @@ html[data-theme="light"] .logo-l{display:initial}
         <button id="chatSend" class="chat-send" type="button">Ask Foreman</button>
         <!-- Close down here too. The × in the header means scrolling back up through a long
              conversation to get out of it; this one is under the thumb. Sheet only. -->
-        <button type="button" class="chat-x" id="chatCloseBottom" aria-label="Close Foreman">✕</button>
+        <!-- The second close button that used to sit here is gone. Its reason was that
+             the header × meant scrolling back up a long conversation — but in sheet mode
+             .foreman-head is flex:0 0 auto inside a fixed flex column and only
+             .chat-stream scrolls, so that × never leaves the screen. It was costing Send
+             its width for nothing. Matches the app. -->
       </div>
       <div id="chatStatus" class="chat-status"></div>
 
@@ -1901,8 +1964,15 @@ html[data-theme="light"] .logo-l{display:initial}
     <div id="projDetail" class="hidden">
       <div class="detail-grid">
         <div class="detail-col">
-          <div class="panel">
-            <div class="panel-h"><span>Foreman</span><span id="projMsgCount"></span></div>
+          <div class="panel" data-panel="chat">
+            <!-- Only visible when this panel is the full-screen sheet. Same shape the app
+                 uses: project name as the kicker, the category as the title, X to leave. -->
+            <div class="panel-fs-head">
+              <div class="panel-fs-kick" data-fs-kick></div>
+              <div class="panel-fs-title">Foreman</div>
+              <button class="panel-fs-x" type="button" data-fs-close aria-label="Close">&#10005;</button>
+            </div>
+            <div class="panel-h"><span>Foreman</span><span id="projMsgCount"></span><button class="panel-expand" type="button" data-expand aria-label="Open full screen"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5"/><path d="M16 3h5v5"/><path d="M3 16v5h5"/><path d="M21 16v5h-5"/></svg></button></div>
             <div class="chat-stream" id="projChat" aria-live="polite"></div>
             <label class="chat-input-label" for="projInput">Your message</label>
             <div class="chat-input-row">
@@ -1914,20 +1984,41 @@ html[data-theme="light"] .logo-l{display:initial}
         </div>
 
         <div class="detail-col">
-          <div class="panel">
-            <div class="panel-h"><span>Build Notes</span><span id="projNoteCount"></span></div>
+          <div class="panel" data-panel="notes">
+            <!-- Only visible when this panel is the full-screen sheet. Same shape the app
+                 uses: project name as the kicker, the category as the title, X to leave. -->
+            <div class="panel-fs-head">
+              <div class="panel-fs-kick" data-fs-kick></div>
+              <div class="panel-fs-title">Build Notes</div>
+              <button class="panel-fs-x" type="button" data-fs-close aria-label="Close">&#10005;</button>
+            </div>
+            <div class="panel-h"><span>Build Notes</span><span id="projNoteCount"></span><button class="panel-expand" type="button" data-expand aria-label="Open full screen"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5"/><path d="M16 3h5v5"/><path d="M3 16v5h5"/><path d="M21 16v5h-5"/></svg></button></div>
             <div class="panel-body panel-scroll" id="projNotes"></div>
             <button class="btn btn-p" id="projBuildPlan" style="width:100%;margin-top:14px">Build the Plan</button>
             <div class="empty-sm" id="projPlanHint" style="margin-top:7px">Keep talking to Foreman and rebuild any time — the plan updates to match.</div>
             <div class="chat-status" id="projPlanStatus" style="margin-top:8px"></div>
           </div>
-          <div class="panel">
-            <div class="panel-h"><span>Item List</span></div>
+          <div class="panel" data-panel="list">
+            <!-- Only visible when this panel is the full-screen sheet. Same shape the app
+                 uses: project name as the kicker, the category as the title, X to leave. -->
+            <div class="panel-fs-head">
+              <div class="panel-fs-kick" data-fs-kick></div>
+              <div class="panel-fs-title">Item List</div>
+              <button class="panel-fs-x" type="button" data-fs-close aria-label="Close">&#10005;</button>
+            </div>
+            <div class="panel-h"><span>Item List</span><button class="panel-expand" type="button" data-expand aria-label="Open full screen"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5"/><path d="M16 3h5v5"/><path d="M3 16v5h5"/><path d="M21 16v5h-5"/></svg></button></div>
             <div class="panel-body" id="projItems"></div>
             <button class="btn btn-s" id="projSource" style="width:100%;margin-top:14px">Source These Materials</button>
           </div>
-          <div class="panel">
-            <div class="panel-h"><span>Photos</span><button class="btn-mini hidden" id="projShare" type="button">Share</button></div>
+          <div class="panel" data-panel="photos">
+            <!-- Only visible when this panel is the full-screen sheet. Same shape the app
+                 uses: project name as the kicker, the category as the title, X to leave. -->
+            <div class="panel-fs-head">
+              <div class="panel-fs-kick" data-fs-kick></div>
+              <div class="panel-fs-title">Photos</div>
+              <button class="panel-fs-x" type="button" data-fs-close aria-label="Close">&#10005;</button>
+            </div>
+            <div class="panel-h"><span>Photos</span><button class="btn-mini hidden" id="projShare" type="button">Share</button><button class="panel-expand" type="button" data-expand aria-label="Open full screen"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5"/><path d="M16 3h5v5"/><path d="M3 16v5h5"/><path d="M21 16v5h-5"/></svg></button></div>
             <div class="panel-body" id="projPhotos"></div>
             <!-- accept="image/*" with NO capture attribute is deliberate: on a phone or
                  iPad, Safari's own picker then offers Take Photo, Photo Library and Choose
@@ -2264,6 +2355,10 @@ html[data-theme="light"] .logo-l{display:initial}
         <!-- The standard share glyph, drawn inline so it needs no asset and inherits the
              button's colour. On a phone this opens the real share sheet; on a desktop it
              falls back to a download. -->
+        <!-- Delete lives in the sheet, not on the cards. On a card it sits next to
+             eleven others and is one mis-tap from destroying work; here the diagram you
+             are deleting is the one filling the screen. -->
+        <button class="btn btn-s diag-del" type="button" id="diagDelete">Delete</button>
         <button class="btn btn-s diag-share" type="button" id="diagShare" aria-label="Share this diagram">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -5695,6 +5790,29 @@ html[data-theme="light"] .logo-l{display:initial}
     applyDiagZoom();
   }
 
+  /* The table already allows this: when it was created, `authenticated` got both an RLS
+     delete policy scoped to its own rows and the table privilege. So this is a plain
+     delete from the browser — no function call, nothing new to grant.
+     A redraw is kept rather than replacing the last one, which is the whole versioning
+     model, so the one thing this must not do is quietly take the others with it. */
+  async function deleteDiagramWeb(){
+    var d = _diagCurrent;
+    if (!d) return;
+    if (!window.confirm('Delete this diagram? Other versions of it are kept. This cannot be undone.')) return;
+    try {
+      var r = await sb.from('buildr_project_diagrams').delete().eq('id', d.id);
+      if (r && r.error) throw r.error;
+    } catch(err){
+      setStatus("Couldn't delete that diagram.", 'err');
+      return;
+    }
+    closeModal('diagramModal');
+    _diagCurrent = null;
+    await loadDiagramsWeb(activeProject);
+    repaintDiagrams();
+    setStatus('Diagram deleted.', 'ok');
+  }
+
   function openDiagramWeb(id){
     var d = null;
     for (var i = 0; i < _diagrams.length; i++) if (_diagrams[i].id === id) d = _diagrams[i];
@@ -5812,6 +5930,7 @@ html[data-theme="light"] .logo-l{display:initial}
     $('diagIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
     $('diagOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
     $('diagFit').addEventListener('click', fitDiagram);
+    $('diagDelete').addEventListener('click', deleteDiagramWeb);
     $('diagExpand').addEventListener('click', function(){ setDiagFullscreen(); });
     $('diagFsIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
     $('diagFsOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
@@ -6297,10 +6416,63 @@ html[data-theme="light"] .logo-l{display:initial}
     if (!homeProjectId || !currentUser) { showPage('home'); return; }
     showPage('projects');
     await openProject(homeProjectId);
-    var map = { chat:'projChat', notes:'projNotes', list:'projItems', photos:'projPhotos' };
-    var el = $(map[t.getAttribute('data-tool')]);
-    if (el && el.scrollIntoView) el.scrollIntoView({ behavior:'smooth', block:'center' });
+    // Straight into the category, full screen, the way the app does it. Scrolling to a
+    // section left the chat sitting on top of whatever you came to look at, and made
+    // Continue-conversation behave differently from the other three.
+    openPanelSheet(t.getAttribute('data-tool'));
   });
+
+  /* ── PANELS AS SHEETS ──────────────────────────────────────────────────────
+     Promotes the panel that is already on the page. The chat keeps its own sheet because
+     it has an input and is opened from the home page too — one full-screen chat, not two. */
+  function closePanelSheet(){
+    var open = document.querySelector('.panel.fs');
+    if (!open) return false;
+    open.classList.remove('fs');
+    document.body.classList.remove('panel-open');
+    return true;
+  }
+
+  function openPanelSheet(which){
+    /* The chat sheet is the nicer one — it is the same surface the home page uses — but it
+       is deliberately phone-and-tablet only: openChatSheet starts with
+       `if (!sheetWidth()) return;`, and sheetWidth is max-width:1024px. An iPad in
+       landscape is 1194pt, so routing Chat straight there meant the button did NOTHING
+       above 1024px. Before this change Chat scrolled to the panel, which at least worked
+       everywhere, so that was a regression I introduced.
+       Above the threshold the chat PANEL is promoted instead, exactly like the other
+       three — it has its own input and send, so it is a working chat either way. Both
+       routes end up as the same thing from the person's side: chat, full screen, with a
+       way out. */
+    if (which === 'chat' && sheetWidth()){ openChatSheet(); return; }
+    var panel = document.querySelector('.panel[data-panel="' + which + '"]');
+    if (!panel) return;
+    closePanelSheet();
+    var kick = panel.querySelector('[data-fs-kick]');
+    if (kick) kick.textContent = cachedProjectName(activeProject) || '';
+    panel.classList.add('fs');
+    document.body.classList.add('panel-open');
+    panel.scrollTop = 0;
+  }
+
+  document.addEventListener('click', function(e){
+    if (!e.target.closest) return;
+    if (e.target.closest('[data-fs-close]')){ closePanelSheet(); return; }
+    var x = e.target.closest('[data-expand]');
+    if (!x) return;
+    var panel = x.closest('.panel');
+    if (panel) openPanelSheet(panel.getAttribute('data-panel'));
+  });
+
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Escape') return;
+    // A diagram opened inside the Build Notes sheet is the innermost thing on screen, so
+    // it gets the Escape first; this handler and the diagram's both sit on document, and
+    // stopPropagation between siblings on the same node does not apply.
+    if (document.querySelector('#diagramModal .diag-stagewrap.fs')) return;
+    if (document.querySelector('.modal.open')) return;
+    if (closePanelSheet()) e.stopPropagation();
+  }, true);
 
   // Rewritten for the three-choice card. The old version moved one button between two
   // meanings; this one shows or hides the Continue block and leaves the two start
@@ -6445,7 +6617,9 @@ html[data-theme="light"] .logo-l{display:initial}
     document.body.classList.add('sheet-locked');
     var st = $('chatStream');
     if (st) st.scrollTop = st.scrollHeight;
-    setTimeout(function(){ var i = $('chatInput'); if (i) i.focus(); }, 80);
+    // Deliberately NOT focused — same reasoning as the app. Raising the keyboard on open
+    // buries the header and the × behind it. Starting a NEW project still focuses, since
+    // there the next thing you do is type.
   }
 
   function closeChatSheet(){
@@ -6665,6 +6839,10 @@ html[data-theme="light"] .logo-l{display:initial}
   // "each refreshes 24 hours after you use it" (true of the old rolling model, and a rule
   // the reader had to apply themselves). A time on a clock needs no explaining.
   function planBuildsLeftLine(p){
+    // An unlimited account has no number worth printing — it was rendering the 999999
+    // sentinel literally ("999999 plan builds left"). The plan strip above already says
+    // the account is uncapped, so the honest version of this line is no line at all.
+    if (isTestUnlimited()) return '';
     if (!p || typeof p.remaining !== 'number') return '';
     var left = Math.max(p.remaining, 0);
     return withReset(left === 0 ? 'No plan builds left'
@@ -6674,6 +6852,7 @@ html[data-theme="light"] .logo-l{display:initial}
   // Kyle's wording. The cap comes from the server payload, so it reads 10 on Contractor,
   // 5 on DIY and 2 on free. With no payload yet the line is left off rather than reworded.
   function planRebuildCostLine(){
+    if (isTestUnlimited()) return '';   // "one of your 999999" — same sentinel, same fix
     var cap = lastPlanUsage && typeof lastPlanUsage.limit === 'number' ? lastPlanUsage.limit : null;
     return cap ? 'Every update uses one of your ' + cap + '.' : '';
   }
@@ -7050,8 +7229,6 @@ html[data-theme="light"] .logo-l{display:initial}
     if (flP) flP.addEventListener('click', startPhotoProjectFromCard);
     var sx = $('chatSheetClose');
     if (sx) sx.addEventListener('click', closeChatSheet);
-    var cb = $('chatCloseBottom');
-    if (cb) cb.addEventListener('click', closeChatSheet);
     var cam = $('chatPhotoBtn');
     if (cam) cam.addEventListener('click', function(){
       // Photos belong to a project on this surface. This used to refuse when there wasn't
@@ -7177,8 +7354,10 @@ html[data-theme="light"] .logo-l{display:initial}
         closeChatSheet();
         showPage('projects');
         await openProject(homeProjectId);
-        var notes = $('projNotes');
-        if (notes && notes.scrollIntoView) notes.scrollIntoView({ behavior:'smooth', block:'center' });
+        // Was a scroll to the notes panel — the compressed, scrolled-to-a-section
+        // behaviour this version removed everywhere else. Same destination, opened the
+        // same way the four buttons now open it.
+        openPanelSheet('notes');
         await makeDiagramWeb('');
       } finally {
         btn.disabled = false; btn.textContent = 'Make a Diagram →';
