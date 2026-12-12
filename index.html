@@ -1122,8 +1122,17 @@ body.sheet-locked{overflow:hidden}
 .diag-flag.ok{color:var(--green)}
 .diag-toolbar{display:flex;gap:8px;align-items:center;padding:10px 0 12px;flex-wrap:wrap}
 .diag-zoom{font-size:12px;color:var(--muted);min-width:46px}
+.diag-share{display:inline-flex;align-items:center;gap:6px}
+.diag-share svg{flex:none}
+/* pan-x pan-y lets one finger scroll the drawing while the pinch handler keeps the
+   two-finger gesture for zooming the drawing rather than the whole page. */
 .diag-stage{overflow:auto;background:#0f0f1a;padding:12px;border-radius:12px;
-  border:1px solid var(--border);max-height:62vh;-webkit-overflow-scrolling:touch}
+  border:1px solid var(--border);max-height:72vh;min-height:52vh;
+  touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch}
+/* The drawing is the point of this sheet, so the chrome above it is cut back — a long
+   title at display size ran to three lines and ate a third of a phone screen. */
+#diagramModal .sheet-title{font-size:19px;line-height:1.2;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .diag-stage svg{display:block;height:auto}
 .measure-box{width:100%;background:rgba(var(--raise-rgb),.04);color:var(--text);
   border:1px solid var(--border);border-radius:12px;padding:12px;font-size:15px;
@@ -1379,7 +1388,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v65</span>
+    <span class="site-ver" id="siteVer">v67</span>
   </div>
 
   <div class="nav-links">
@@ -2138,6 +2147,15 @@ html[data-theme="light"] .logo-l{display:initial}
         <button class="btn btn-s" type="button" id="diagIn">+</button>
         <span class="diag-zoom" id="diagZoomLabel">100%</span>
         <button class="btn btn-s" type="button" id="diagMeasure">Add measurements</button>
+        <!-- The standard share glyph, drawn inline so it needs no asset and inherits the
+             button's colour. On a phone this opens the real share sheet; on a desktop it
+             falls back to a download. -->
+        <button class="btn btn-s diag-share" type="button" id="diagShare" aria-label="Share this diagram">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 16V3"/><path d="M8 7l4-4 4 4"/><path d="M4 13v6a2 2 0 002 2h12a2 2 0 002-2v-6"/>
+          </svg><span id="diagShareLabel">Share</span>
+        </button>
       </div>
       <div class="diag-stage" id="diagStage"></div>
     </div>
@@ -5336,6 +5354,7 @@ html[data-theme="light"] .logo-l{display:initial}
      the server has the model key.                                            */
   var POZI_DIAGRAM_ENDPOINT = '/.netlify/functions/buildr-diagram';
   var _diagrams = [];
+  var _diagCurrent = null;
   var _diagZoom = 1, _diagBaseW = 900;
 
   async function loadDiagramsWeb(pid){
@@ -5442,11 +5461,73 @@ html[data-theme="light"] .logo-l{display:initial}
     wireDiagramCards();
   }
 
+  // Zooming keeps whatever was in the MIDDLE of the screen in the middle of the screen.
+  // Without this, zooming in on a spacing throws you to the top-left corner and you have
+  // to go hunting for the thing you were looking at.
   function applyDiagZoom(){
-    var svg = $('diagStage').querySelector('svg');
+    var stage = $('diagStage'), svg = stage.querySelector('svg');
     if (!svg) return;
+    var prevW = svg.clientWidth || 0, prevH = svg.clientHeight || 0;
+    var cx = prevW ? (stage.scrollLeft + stage.clientWidth  / 2) / prevW : 0.5;
+    var cy = prevH ? (stage.scrollTop  + stage.clientHeight / 2) / prevH : 0.5;
+
     svg.style.width = Math.round(_diagBaseW * _diagZoom) + 'px';
     $('diagZoomLabel').textContent = Math.round(_diagZoom * 100) + '%';
+
+    requestAnimationFrame(function(){
+      stage.scrollLeft = Math.max(0, cx * svg.clientWidth  - stage.clientWidth  / 2);
+      stage.scrollTop  = Math.max(0, cy * svg.clientHeight - stage.clientHeight / 2);
+    });
+  }
+
+  // One way in and out of the zoom level, so the buttons, the pinch and the double-tap
+  // cannot disagree about the limits.
+  function setDiagZoom(z){
+    _diagZoom = Math.min(5, Math.max(0.15, z));
+    applyDiagZoom();
+  }
+
+  /* PINCH AND DOUBLE-TAP. The website allows page pinch, but pinching the PAGE scales the
+     whole sheet and the drawing stays just as blurry. Zooming the drawing itself is what
+     is wanted, so the stage handles the gesture — and the app, where page zoom is off
+     entirely, gets the identical code. iOS fires both gesture and touch events, so only
+     one of the two paths is ever wired or the zoom would be squared on every pinch. */
+  function wireDiagramGestures(){
+    var stage = $('diagStage');
+    if (!stage) return;
+    var hasGesture = 'ongesturestart' in window;
+    var pinchBase = 1, startSpread = 0;
+
+    if (hasGesture){
+      stage.addEventListener('gesturestart', function(e){ e.preventDefault(); pinchBase = _diagZoom; });
+      stage.addEventListener('gesturechange', function(e){ e.preventDefault(); setDiagZoom(pinchBase * e.scale); });
+      stage.addEventListener('gestureend', function(e){ e.preventDefault(); });
+    } else {
+      var spread = function(t){
+        return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+      };
+      stage.addEventListener('touchstart', function(e){
+        if (e.touches.length === 2){ startSpread = spread(e.touches); pinchBase = _diagZoom; }
+      }, { passive:true });
+      stage.addEventListener('touchmove', function(e){
+        if (e.touches.length === 2 && startSpread){
+          e.preventDefault();
+          setDiagZoom(pinchBase * (spread(e.touches) / startSpread));
+        }
+      }, { passive:false });
+      stage.addEventListener('touchend', function(){ startSpread = 0; }, { passive:true });
+    }
+
+    // Double-tap toggles between the whole drawing and a size you can actually read.
+    var lastTap = 0;
+    stage.addEventListener('click', function(){
+      var now = Date.now();
+      if (now - lastTap < 320){
+        var fit = Math.min(1, (stage.clientWidth - 24) / _diagBaseW);
+        if (_diagZoom > fit * 1.2) fitDiagram(); else setDiagZoom(Math.max(1.1, fit * 3));
+        lastTap = 0;
+      } else lastTap = now;
+    });
   }
 
   function fitDiagram(){
@@ -5462,6 +5543,7 @@ html[data-theme="light"] .logo-l{display:initial}
     for (var i = 0; i < _diagrams.length; i++) if (_diagrams[i].id === id) d = _diagrams[i];
     if (!d) d = _diagrams[0];
     if (!d) return;
+    _diagCurrent = d;
     $('diagKicker').textContent = d.to_scale ? 'Drawn to your measurements' : 'Schematic — not to scale';
     $('diagTitle').textContent = d.title || 'Plan view';
     $('diagStage').innerHTML = d.svg;
@@ -5473,10 +5555,87 @@ html[data-theme="light"] .logo-l{display:initial}
     setTimeout(fitDiagram, 30);   // the stage has no width until the sheet is on screen
   }
 
+  /* ── Sharing a drawing ─────────────────────────────────────────────────
+     One helper, used by the diagram viewer and available to anything else that
+     needs to hand a person a picture. Photos can call it later rather than
+     growing a second implementation — the thing being shared differs, the
+     mechanism should not.
+
+     SVG is perfect on screen and useless in a text message: most phones will not
+     preview one. So it is painted into a canvas and handed over as a PNG.
+
+     Three routes, best first:
+       1. navigator.share with a file — the real share sheet on a phone.
+       2. a download, for desktop browsers that have no share sheet.
+       3. nothing else needed; the download covers every remaining case.        */
+  function svgToPngBlob(svgText, scale){
+    return new Promise(function(resolve, reject){
+      var vb = String(svgText).match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [];
+      var w = Number(vb[1]) || 900, h = Number(vb[2]) || 700;
+      var img = new Image();
+      img.onload = function(){
+        var c = document.createElement('canvas');
+        c.width = Math.round(w * scale); c.height = Math.round(h * scale);
+        var ctx = c.getContext('2d');
+        // The SVG paints its own background, but a flat fill first guards against a
+        // transparent edge if the drawing is ever rounded or inset.
+        ctx.fillStyle = '#0f0f1a';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        c.toBlob(function(b){
+          if (b) resolve(b); else reject(new Error("Couldn't render that as an image."));
+        }, 'image/png');
+      };
+      img.onerror = function(){ reject(new Error("Couldn't render that as an image.")); };
+      // encodeURIComponent rather than btoa: the drawing contains em dashes and middots,
+      // and btoa throws on anything outside Latin-1.
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText);
+    });
+  }
+
+  function diagramFileName(d){
+    var slug = String((d && d.title) || 'diagram').toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'diagram';
+    return slug + '-' + new Date().toISOString().slice(0, 10) + '.png';
+  }
+
+  async function shareDiagram(){
+    var d = _diagCurrent;
+    if (!d) return;
+    var label = $('diagShareLabel');
+    var was = label ? label.textContent : 'Share';
+    if (label) label.textContent = 'Preparing…';
+    try {
+      var blob = await svgToPngBlob(d.svg, 2);
+      var name = diagramFileName(d);
+      var file = new File([blob], name, { type: 'image/png' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share){
+        await navigator.share({ files: [file], title: d.title || 'POZi diagram' });
+        return;
+      }
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement('a');
+      a.href = url; a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function(){ URL.revokeObjectURL(url); }, 4000);
+    } catch(e){
+      // AbortError is the person tapping Cancel on the share sheet. Not a failure, and
+      // telling them something went wrong when they chose to back out is just wrong.
+      if (e && e.name === 'AbortError') return;
+      var slot = $('diagStatus');
+      if (slot){ slot.textContent = (e && e.message) || "Couldn't share that one."; slot.className = 'chat-status err'; }
+    } finally {
+      if (label) label.textContent = was;
+    }
+  }
+
   function wireDiagrams(){
-    $('diagIn').addEventListener('click', function(){ _diagZoom = Math.min(4, _diagZoom * 1.35); applyDiagZoom(); });
-    $('diagOut').addEventListener('click', function(){ _diagZoom = Math.max(0.15, _diagZoom / 1.35); applyDiagZoom(); });
+    $('diagShare').addEventListener('click', shareDiagram);
+    $('diagIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
+    $('diagOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
     $('diagFit').addEventListener('click', fitDiagram);
+    wireDiagramGestures();
     $('diagMeasure').addEventListener('click', function(){
       $('measureText').value = '';
       $('measureStatus').textContent = '';
