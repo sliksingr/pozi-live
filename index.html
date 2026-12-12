@@ -1579,7 +1579,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v81</span>
+    <span class="site-ver" id="siteVer">v84</span>
   </div>
 
   <div class="nav-links">
@@ -3817,6 +3817,17 @@ html[data-theme="light"] .logo-l{display:initial}
     paint();
   }
 
+  /* The four buttons on the project page. They were only ever filled by paintMobileMenu,
+     which runs when the menu opens — so arriving via Projects → Open left them blank and
+     the page read as a dumb submenu rather than the job at a glance. Filled here instead,
+     from rows openProject has already fetched, so this costs no extra query. */
+  function setProjTool(id, n, one, many){
+    var el = $(id);
+    if (!el) return;
+    n = n || 0;
+    el.textContent = n ? (n + ' ' + (n === 1 ? one : many)) : '';
+  }
+
   async function renderProjectPhotos(){
     var box = $('projPhotos');
     if (!box || !sb || !currentUser || !activeProject) return;
@@ -3826,6 +3837,7 @@ html[data-theme="light"] .logo-l{display:initial}
         .eq('project_id', activeProject)
         .order('created_at', { ascending:false });
       var rows = (r && r.data) || [];
+      setProjTool('ptPhotos', rows.length, 'photo', 'photos');
       if (!rows.length){
         box.innerHTML = '<div class="empty-sm">No photos yet. Add one from this device — on a phone or iPad you can take one right here.</div>';
         return;
@@ -4186,6 +4198,9 @@ html[data-theme="light"] .logo-l{display:initial}
       maybeShowHomePlanCta();
 
       $('projNoteCount').textContent = nrows.length ? nrows.length + ' notes' : '';
+      setProjTool('ptNotes', nrows.length, 'note', 'notes');
+      setProjTool('ptChat', history.filter(function(m){ return m && m.text; }).length,
+                  'message', 'messages');
       var revs = (nrows[0] && nrows[0].metadata && nrows[0].metadata.revisions) || [];
 
       // Diagrams sit above the written notes: same panel, because a diagram IS the notes
@@ -4225,12 +4240,14 @@ html[data-theme="light"] .logo-l{display:initial}
           ? irows.map(function(it){ return it.item_name || ''; })
           : String((listRows[0] && listRows[0].raw_text) || '')
               .split('\n').map(function(x){ return x.trim(); }).filter(Boolean);
+        setProjTool('ptList', labels.length, 'item', 'items');
         $('projItems').innerHTML = labels.length
           ? labels.map(function(label){
               return '<span class="item-chip" data-search="' + escapeHtml(label) + '">' + escapeHtml(label) + '</span>';
             }).join('')
           : 'No item list yet.';
       } else {
+        setProjTool('ptList', 0, 'item', 'items');
         $('projItems').textContent = 'No item list yet.';
       }
     } catch(e){
@@ -6460,15 +6477,16 @@ html[data-theme="light"] .logo-l{display:initial}
     if (tools) tools.classList.remove('hidden');
     if (toolsLabel) toolsLabel.classList.remove('hidden');
 
-    // The menu's tools and the project page's four buttons are the same four things, so
-    // they are filled from the same counts rather than from a second query each.
-    function setBoth(menuId, pageId, val){
+    /* ONE WRITER PER ELEMENT.
+       This used to fill the project page's four buttons as well, and openProject fills
+       them too — with "20 messages" where this wrote "20". Two writers, two formats, and
+       whichever ran last won, which is why the numbers only appeared after a trip through
+       the menu. The menu owns its own chips; openProject owns the project page. */
+    function setMenu(menuId, val){
       if ($(menuId)) $(menuId).textContent = String(val);
-      if ($(pageId)) $(pageId).textContent = String(val);
     }
 
-    setBoth('mToolChat', 'ptChat',
-      history.filter(function(m){ return m && m.text; }).length);
+    setMenu('mToolChat', history.filter(function(m){ return m && m.text; }).length);
 
     try {
       var meta = await sb.from('buildr_projects').select('name,title').eq('id', homeProjectId).maybeSingle();
@@ -6478,9 +6496,9 @@ html[data-theme="light"] .logo-l{display:initial}
 
     try {
       var c = (await projectCountsBulk([homeProjectId]))[homeProjectId] || {};
-      setBoth('mToolNotes',  'ptNotes',  c.notes  || 0);
-      setBoth('mToolList',   'ptList',   c.lists  || 0);
-      setBoth('mToolPhotos', 'ptPhotos', c.photos || 0);
+      setMenu('mToolNotes',  c.notes  || 0);
+      setMenu('mToolList',   c.lists  || 0);
+      setMenu('mToolPhotos', c.photos || 0);
     } catch(e){ console.warn('menu counts failed:', e); }
   }
 
@@ -6946,6 +6964,22 @@ html[data-theme="light"] .logo-l{display:initial}
   // time they all come back. This replaced "left today" (there is no midnight) and then
   // "each refreshes 24 hours after you use it" (true of the old rolling model, and a rule
   // the reader had to apply themselves). A time on a clock needs no explaining.
+  /* AN UPDATE COSTS A PLAN BUILD, SO IT ASKS FIRST. Same reasoning and same wording as
+     the app: the control sits under the conversation where a mis-tap is easy, the count
+     goes in the question so the answer is obvious, and the first Build the Plan is not
+     guarded because nobody taps that one by accident. One button carries both meanings
+     here, so the guard keys off whether a plan already exists rather than off the label. */
+  function confirmPlanSpend(){
+    if (Number(homePlannedTurns) <= 0) return true;   // first build, not an update
+    if (isTestUnlimited()) return true;
+    var u = lastPlanUsage;
+    var left = u && typeof u.remaining === 'number' ? Math.max(u.remaining, 0) : null;
+    var tail = left === null ? ''
+      : left === 1 ? ' You have 1 left.'
+      : ' You have ' + left + ' left.';
+    return window.confirm('Update the plan? This uses one plan build.' + tail);
+  }
+
   function planBuildsLeftLine(p){
     // An unlimited account has no number worth printing — it was rendering the 999999
     // sentinel literally ("999999 plan builds left"). The plan strip above already says
@@ -7398,10 +7432,14 @@ html[data-theme="light"] .logo-l{display:initial}
       if (card) openProject(card.getAttribute('data-proj'));
     });
     $('projSend').addEventListener('click', sendToProject);
-    $('projBuildPlan').addEventListener('click', buildProjectPlan);
+    $('projBuildPlan').addEventListener('click', function(){
+      if (!confirmPlanSpend()) return;
+      buildProjectPlan();
+    });
     $('planStripCta').addEventListener('click', function(){ showPage('pricing'); });
     $('planStripProjects').addEventListener('click', function(){ showPage('projects'); loadProjects(); });
     $('homeBuildPlan').addEventListener('click', async function(){
+      if (!confirmPlanSpend()) return;
       if (!homeProjectId) return;
       activeProject = homeProjectId;
       showPage('projects');
