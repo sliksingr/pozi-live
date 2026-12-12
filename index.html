@@ -657,6 +657,23 @@ h3{font-family:var(--fb);font-weight:800;letter-spacing:-.015em;line-height:1.18
   background:var(--panel);border:1px solid var(--border);border-radius:18px;padding:24px;
   transition:transform .2s,border-color .2s;
 }
+/* THE TILES, WORKING. Default is exactly what it always was — description, no affordance,
+   nothing clickable — so a visitor who is not signed in sees no change at all. #featureTiles
+   gains .live only when a project is actually open, which is a stricter test than being
+   signed in: someone with an account but no job yet still has nothing to show and still
+   wants the description. */
+.tile-live{display:none}
+#featureTiles.live .tile-desc{display:none}
+#featureTiles.live .tile-live{display:flex;align-items:baseline;justify-content:space-between;
+  gap:12px;margin:0}
+#featureTiles.live .tile-pitch{display:none}
+#featureTiles.live .tile-act{cursor:pointer;border-color:rgba(var(--green-rgb),.30);
+  background:linear-gradient(180deg,rgba(var(--green-rgb),.055),transparent)}
+#featureTiles.live .tile-act:hover{transform:translateY(-2px);
+  border-color:rgba(var(--green-rgb),.55)}
+#featureTiles.live .tile-n{font-size:22px;font-weight:800;color:var(--text);
+  font-family:var(--fh);letter-spacing:-.4px}
+#featureTiles.live .tile-go{font-size:13px;font-weight:700;color:var(--green);white-space:nowrap}
 .tile:hover{transform:translateY(-3px);border-color:rgba(var(--green-rgb),.2)}
 .tile-ico{display:none}
 .tile-ico-unused{
@@ -1382,12 +1399,19 @@ html[data-theme="light"] .logo-l{display:initial}
 
 /* Project tools — only rendered when a project is open */
 .m-tools{width:100%;max-width:330px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+/* Project tools and site navigation were the same grey tile, so eleven identical buttons
+   read as one undifferentiated list. These four act on the job you have open; the six
+   below go to pages. Tinting the group is what makes that legible without a word. */
 .m-tool{display:flex;align-items:center;justify-content:space-between;gap:8px;
   min-height:50px;padding:0 13px;border-radius:14px;
-  border:1px solid var(--border);background:rgba(var(--raise-rgb),.04);text-align:left}
-.m-tool-name{font-size:13.5px;font-weight:600;color:var(--text)}
-.m-tool-n{font-size:11px;font-weight:700;color:var(--dim)}
-.m-tool:hover{border-color:rgba(var(--green-rgb),.22)}
+  border:1px solid rgba(var(--green-rgb),.30);
+  background:rgba(var(--green-rgb),.07);text-align:left}
+.m-tool-name{font-size:13.5px;font-weight:600;color:var(--green)}
+.m-tool-n{font-size:11px;font-weight:700;color:rgba(var(--green-rgb),.72)}
+.m-tool:hover{border-color:rgba(var(--green-rgb),.55);background:rgba(var(--green-rgb),.12)}
+/* Without this the grid simply is not there when no project is open, and nothing says why. */
+.m-tools-label{width:100%;max-width:330px;text-align:left;font-size:11px;font-weight:700;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--dim);padding:2px 2px 0}
 
 /* Account row — sign out and delete side by side */
 .m-acct-row{display:flex;align-items:center;gap:9px;width:100%;max-width:330px}
@@ -1430,7 +1454,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v72</span>
+    <span class="site-ver" id="siteVer">v73</span>
   </div>
 
   <div class="nav-links">
@@ -1500,6 +1524,7 @@ html[data-theme="light"] .logo-l{display:initial}
        the nav tiles below carry the whole menu with no second layout to maintain.
        Each tile opens the project and scrolls to that panel; the project page already holds
        all four, so nothing new is rendered. -->
+  <div class="m-tools-label hidden" id="mToolsLabel">This project</div>
   <div class="m-tools hidden" id="mTools">
     <button class="m-tool" data-tool="chat" type="button">
       <span class="m-tool-name">Chat</span><span class="m-tool-n" id="mToolChat">—</span>
@@ -1732,32 +1757,49 @@ html[data-theme="light"] .logo-l{display:initial}
 <section class="section" style="padding-top:20px">
   <div class="wrap">
     <div class="center" style="margin-bottom:38px">
-      <div class="eyebrow">In the app</div>
-      <h2 class="h-lg">Everything for the job,<br><span class="grad">in one place.</span></h2>
+      <div class="eyebrow" id="tilesEyebrow">In the app</div>
+      <h2 class="h-lg" id="tilesHead">Everything for the job,<br><span class="grad">in one place.</span></h2>
     </div>
 
-    <div class="stack-3">
-      <div class="tile">
+    <!-- A tile is a heading and a body, and only the body changes. With no project open
+         the body is the description, which is what a visitor needs. With one open the
+         description is noise — you know what Build Notes is, you want YOURS — so the body
+         becomes the count and the way in.
+         ENTRY POINTS, NEVER A SECOND RENDERER. Projects goes to the projects page and you
+         pick from there; the other three open the project you are in, scrolled to the
+         panel that already renders that content. Nothing here draws project content
+         itself, so there is still one renderer per thing and one place it is written.
+         The three project tiles borrow the mobile menu's data-tool contract, so they run
+         through its handler rather than a second copy of it. -->
+    <div class="stack-3" id="featureTiles">
+      <div class="tile tile-act" data-page="projects">
         <h3>Projects</h3>
-        <p>Every job gets its own project. Conversations, notes, lists, and photos stay together instead of scattered across texts and napkins.</p>
+        <p class="tile-desc">Every job gets its own project. Conversations, notes, lists, and photos stay together instead of scattered across texts and napkins.</p>
+        <p class="tile-live"><span class="tile-n" id="tileProjN">—</span><span class="tile-go">All projects &#8594;</span></p>
       </div>
-      <div class="tile">
+      <div class="tile tile-act" data-tool="notes">
         <h3>Build Notes</h3>
-        <p>Dimensions, cut list, and how every quantity was figured — with the arithmetic written out so you can check it.</p>
+        <p class="tile-desc">Dimensions, cut list, and how every quantity was figured — with the arithmetic written out so you can check it.</p>
+        <p class="tile-live"><span class="tile-n" id="tileNotesN">—</span><span class="tile-go">Open &#8594;</span></p>
       </div>
-      <div class="tile">
+      <div class="tile tile-act" data-tool="list">
         <h3>POZi List</h3>
-        <p>The material list becomes a live product search. Real items from approved retailers, priced and linked.</p>
+        <p class="tile-desc">The material list becomes a live product search. Real items from approved retailers, priced and linked.</p>
+        <p class="tile-live"><span class="tile-n" id="tileListN">—</span><span class="tile-go">Open &#8594;</span></p>
       </div>
-      <div class="tile">
+      <div class="tile tile-act" data-tool="photos">
         <h3>Project Photos</h3>
-        <p>Before, during, and after shots organized by project. Snap a photo of a part or a problem and Foreman can read it.</p>
+        <p class="tile-desc">Before, during, and after shots organized by project. Snap a photo of a part or a problem and Foreman can read it.</p>
+        <p class="tile-live"><span class="tile-n" id="tilePhotosN">—</span><span class="tile-go">Open &#8594;</span></p>
       </div>
-      <div class="tile">
+      <!-- No counterpart to fill with, so these two step out of the way rather than sit
+           there still selling the product to someone already using it. Both are reachable
+           inside the project. -->
+      <div class="tile tile-pitch">
         <h3>Local Sourcing</h3>
         <p>Set your ZIP once. Searches target stores near you instead of returning whatever ships from three states away.</p>
       </div>
-      <div class="tile">
+      <div class="tile tile-pitch">
         <h3>Client Sharing</h3>
         <p>Contractors can send a client a link to the project photos and notes. No app, no account, and you can switch it off anytime.</p>
       </div>
@@ -2982,7 +3024,6 @@ html[data-theme="light"] .logo-l{display:initial}
       // Who is signed in, said plainly. "Free" with no name reads like being signed out.
       $('planStripWho').textContent = signedIn ? ('Signed in as ' + (currentUser.email || '')) : '';
       paintForemanProjRow();
-    paintForemanLaunch();
       paintForemanLaunch();
       $('planStripSub').textContent = unlimited
         ? 'Sessions and messages are uncapped on this account.'
@@ -3219,6 +3260,14 @@ html[data-theme="light"] .logo-l{display:initial}
         // here. The guards inside offerHandoff make a second call a no-op.
         offerHandoff();
         await loadPlan(); await refreshUsageStatus(); paintAccount();
+        // Signing in mid-session has to do what a signed-in page load does. This only ever
+        // ran once, chained off initAuth at boot, so anyone who signed in after the page was
+        // already up kept the signed-out card: paintForemanLaunch repainted, but `history`
+        // was still empty so there was nothing for it to show, and the only way to reach the
+        // job was through the hamburger. Its own guards make this a no-op when there is
+        // nothing to restore or it has already run.
+        await restoreHomeConversation();
+        paintForemanLaunch();
         if (document.getElementById('page-projects').classList.contains('active')) loadProjects();
       });
     } catch(e){}
@@ -6087,6 +6136,61 @@ html[data-theme="light"] .logo-l{display:initial}
   // Shows which project the home chat is writing to. Hidden when there is nothing to say —
   // signed out, or a conversation that has not been given a home yet.
   // Keeps the launcher card honest about whether there is a conversation waiting.
+  /* ── THE HOME TILES ────────────────────────────────────────────────────────
+     Counts come from projectCountsBulk, the same helper the projects page and the mobile
+     menu use — not a third query written for this. The heading carries the project name,
+     which is what makes "3 notes" mean anything; without it the number belongs to nothing.
+     Projects is deliberately the count of ALL projects and goes to the projects page,
+     because that is where you choose between them. The other three belong to the job you
+     are in. */
+  function setTileCount(id, n, one, many, empty){
+    var el = $(id);
+    if (!el) return;
+    n = n || 0;
+    el.textContent = n ? (n + ' ' + (n === 1 ? one : many)) : empty;
+  }
+
+  async function paintHomeTiles(){
+    var wrap = $('featureTiles');
+    if (!wrap) return;
+    var eye = $('tilesEyebrow'), head = $('tilesHead');
+    // A project open, not merely signed in. An account with no job yet has nothing to show.
+    var live = !!(currentUser && homeProjectId);
+    wrap.classList.toggle('live', live);
+
+    if (!live){
+      if (eye)  eye.textContent = 'In the app';
+      if (head) head.innerHTML  = 'Everything for the job,<br><span class="grad">in one place.</span>';
+      return;
+    }
+
+    if (eye) eye.textContent = 'Open project';
+    var pid = homeProjectId;
+    if (head){
+      head.textContent = cachedProjectName(pid) || 'Your project';
+      if (!cachedProjectName(pid)){
+        fetchProjectName(pid).then(function(nm){
+          // Only if the page is still on the same project — a slow query must not relabel
+          // the section after the user has moved on.
+          if (nm && homeProjectId === pid && $('tilesHead')) $('tilesHead').textContent = nm;
+        });
+      }
+    }
+
+    try {
+      var c = (await projectCountsBulk([pid]))[pid] || {};
+      if (homeProjectId !== pid) return;
+      setTileCount('tileNotesN',  c.notes,  'note',  'notes',  'No notes yet');
+      setTileCount('tileListN',   c.lists,  'item',  'items',  'No list yet');
+      setTileCount('tilePhotosN', c.photos, 'photo', 'photos', 'No photos yet');
+    } catch(e){ console.warn('tile counts failed:', e); }
+
+    try {
+      var r = await sb.from('buildr_projects').select('id', { count:'exact', head:true });
+      setTileCount('tileProjN', (r && r.count) || 0, 'project', 'projects', 'No projects yet');
+    } catch(e){ /* the dash already reads as unknown */ }
+  }
+
   // ── MOBILE MENU PAINT ──────────────────────────────────────────────────────
   // Runs when the menu opens, so it reflects the project as it stands right then
   // rather than whatever was cached at page load.
@@ -6098,16 +6202,19 @@ html[data-theme="light"] .logo-l{display:initial}
     var resumeKick = $('mResumeKick'), resumeName = $('mResumeName'), tools = $('mTools');
     if (!resumeKick || !resumeName) return;
 
+    var toolsLabel = $('mToolsLabel');
     if (!homeProjectId){
       resumeKick.textContent = 'Start here';
       resumeName.textContent = 'Open Foreman';
       if (tools) tools.classList.add('hidden');
+      if (toolsLabel) toolsLabel.classList.add('hidden');
       return;
     }
 
     resumeKick.textContent = 'Continue';
     resumeName.textContent = 'Your project';
     if (tools) tools.classList.remove('hidden');
+    if (toolsLabel) toolsLabel.classList.remove('hidden');
 
     var chatEl = $('mToolChat');
     if (chatEl) chatEl.textContent = String(history.filter(function(m){ return m && m.text; }).length);
@@ -6174,6 +6281,7 @@ html[data-theme="light"] .logo-l{display:initial}
       cont.classList.add('hidden');
       sub.classList.remove('hidden');
       sub.textContent = "Tell me what you're building, fixing, or figuring out. Bring measurements if you have them — if not, we'll work them out together.";
+      paintHomeTiles();
       return;
     }
 
@@ -6193,6 +6301,9 @@ html[data-theme="light"] .logo-l{display:initial}
     if (contSub) contSub.textContent = lastBot
       ? String(lastBot.content).replace(/\*\*/g, '').slice(0, 120)
       : 'Pick up where you left off.';
+    // One hook rather than a call at every state change: the tiles answer the same
+    // question this card does, so they cannot disagree with it.
+    paintHomeTiles();
   }
 
   // ── STARTING FROM THE CARD ────────────────────────────────────────────────
@@ -6727,7 +6838,6 @@ html[data-theme="light"] .logo-l{display:initial}
       showPage('home');
       chatSurface = 'home';
       paintForemanProjRow();
-    paintForemanLaunch();
       paintForemanLaunch();
       setTimeout(function(){ var el = $('foreman'); if (el) el.scrollIntoView({behavior:'smooth',block:'start'}); }, 120);
     }
