@@ -1129,6 +1129,48 @@ body.sheet-locked{overflow:hidden}
 .diag-stage{overflow:auto;background:#0f0f1a;padding:12px;border-radius:12px;
   border:1px solid var(--border);max-height:72vh;min-height:52vh;
   touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch}
+/* iOS Safari inflates text inside narrow block containers unless told not to — a flex
+   row of buttons is exactly that shape, which is why "Add measurements" rendered at
+   display size on a phone while the paragraph below the drawing stayed normal. The app
+   never showed this because its viewport carries user-scalable=no, which turns the
+   behaviour off as a side effect. Scoped to this modal rather than set on html, so it
+   changes nothing else on the site. */
+#diagramModal{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+/* FULL SCREEN. The control sits on the drawing, top right, where a video player puts
+   it. It replaced the double-tap-to-zoom gesture outright — invisible until you found
+   it by accident. Pinch stays, because people try that unprompted.
+
+   The overlay is this same stage promoted to fixed, not a second copy of the drawing —
+   one SVG and one zoom level, so the two views can never disagree. .modal carries a
+   backdrop-filter, which makes it the containing block for its fixed children, so its
+   20px padding has to come off while the overlay is up or the overlay would be inset
+   by it. Identical markup, classes and behaviour to the app. */
+.diag-stagewrap{position:relative}
+#diagramModal.has-fs{padding:0}
+.diag-expand{position:absolute;top:10px;right:10px;z-index:3;
+  width:40px;height:40px;display:flex;align-items:center;justify-content:center;
+  border-radius:12px;border:1px solid var(--border);color:var(--text);
+  background:rgba(var(--shadow-rgb),.62);-webkit-backdrop-filter:blur(8px);
+  backdrop-filter:blur(8px);cursor:pointer}
+.diag-expand .ic-close{display:none}
+.diag-stagewrap.fs{position:fixed;inset:0;z-index:1300;background:#0f0f1a}
+.diag-stagewrap.fs .diag-stage{max-height:none;min-height:0;height:100%;
+  border:0;border-radius:0;padding:0 0 env(safe-area-inset-bottom, 0px)}
+/* Horizontal auto margins, not flex centring: a flex-centred child of a scroll
+   container has its leading edge clipped once you zoom past the container. */
+.diag-stagewrap.fs .diag-stage svg{margin-left:auto;margin-right:auto}
+.diag-stagewrap.fs .diag-expand{top:calc(env(safe-area-inset-top, 0px) + 10px)}
+.diag-stagewrap.fs .diag-expand .ic-open{display:none}
+.diag-stagewrap.fs .diag-expand .ic-close{display:block}
+.diag-fsbar{display:none}
+.diag-stagewrap.fs .diag-fsbar{display:flex;position:absolute;left:50%;
+  transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 16px);
+  z-index:4;gap:8px;align-items:center;padding:8px 12px;border-radius:999px;
+  border:1px solid var(--border);background:rgba(var(--shadow-rgb),.74);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+.diag-fsbtn{min-width:42px;height:36px;border-radius:999px;border:1px solid var(--border);
+  background:rgba(var(--raise-rgb),.06);color:var(--text);font-size:15px;font-weight:700;
+  cursor:pointer}
 /* The drawing is the point of this sheet, so the chrome above it is cut back — a long
    title at display size ran to three lines and ate a third of a phone screen. */
 #diagramModal .sheet-title{font-size:19px;line-height:1.2;
@@ -1388,7 +1430,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v67</span>
+    <span class="site-ver" id="siteVer">v72</span>
   </div>
 
   <div class="nav-links">
@@ -2157,7 +2199,25 @@ html[data-theme="light"] .logo-l{display:initial}
           </svg><span id="diagShareLabel">Share</span>
         </button>
       </div>
-      <div class="diag-stage" id="diagStage"></div>
+      <div class="diag-stagewrap">
+        <div class="diag-stage" id="diagStage"></div>
+        <button class="diag-expand" type="button" id="diagExpand" aria-label="Full screen">
+          <svg class="ic-open" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3H3v5"/><path d="M16 3h5v5"/><path d="M3 16v5h5"/><path d="M21 16v5h-5"/>
+          </svg>
+          <svg class="ic-close" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor"
+               stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 8h5V3"/><path d="M21 8h-5V3"/><path d="M3 16h5v5"/><path d="M21 16h-5v5"/>
+          </svg>
+        </button>
+        <div class="diag-fsbar">
+          <button class="diag-fsbtn" type="button" id="diagFsOut">&minus;</button>
+          <button class="diag-fsbtn" type="button" id="diagFsFit">Fit</button>
+          <button class="diag-fsbtn" type="button" id="diagFsIn">+</button>
+          <span class="diag-zoom" id="diagFsZoom">100%</span>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -5355,7 +5415,7 @@ html[data-theme="light"] .logo-l{display:initial}
   var POZI_DIAGRAM_ENDPOINT = '/.netlify/functions/buildr-diagram';
   var _diagrams = [];
   var _diagCurrent = null;
-  var _diagZoom = 1, _diagBaseW = 900;
+  var _diagZoom = 1, _diagBaseW = 900, _diagBaseH = 620;
 
   async function loadDiagramsWeb(pid){
     try {
@@ -5473,6 +5533,8 @@ html[data-theme="light"] .logo-l{display:initial}
 
     svg.style.width = Math.round(_diagBaseW * _diagZoom) + 'px';
     $('diagZoomLabel').textContent = Math.round(_diagZoom * 100) + '%';
+    var fsz = $('diagFsZoom');
+    if (fsz) fsz.textContent = $('diagZoomLabel').textContent;
 
     requestAnimationFrame(function(){
       stage.scrollLeft = Math.max(0, cx * svg.clientWidth  - stage.clientWidth  / 2);
@@ -5518,23 +5580,39 @@ html[data-theme="light"] .logo-l{display:initial}
       stage.addEventListener('touchend', function(){ startSpread = 0; }, { passive:true });
     }
 
-    // Double-tap toggles between the whole drawing and a size you can actually read.
-    var lastTap = 0;
-    stage.addEventListener('click', function(){
-      var now = Date.now();
-      if (now - lastTap < 320){
-        var fit = Math.min(1, (stage.clientWidth - 24) / _diagBaseW);
-        if (_diagZoom > fit * 1.2) fitDiagram(); else setDiagZoom(Math.max(1.1, fit * 3));
-        lastTap = 0;
-      } else lastTap = now;
-    });
+    // No tap handler. Tapping the drawing does nothing on purpose: the full-screen
+    // control is the way in, and a tap that silently changed the view was the problem.
   }
 
+  /* `on` omitted flips it; pass false to force it closed. openDiagramWeb calls it with
+     false so a drawing never opens in a state nobody asked for. */
+  function setDiagFullscreen(on){
+    var wrap = document.querySelector('#diagramModal .diag-stagewrap');
+    if (!wrap) return;
+    var next = (on === undefined) ? !wrap.classList.contains('fs') : !!on;
+    wrap.classList.toggle('fs', next);
+    document.getElementById('diagramModal').classList.toggle('has-fs', next);
+    var btn = $('diagExpand');
+    if (btn) btn.setAttribute('aria-label', next ? 'Leave full screen' : 'Full screen');
+    // The stage is a different size now, so the old zoom no longer relates to it.
+    setTimeout(fitDiagram, 30);
+  }
+
+  /* FIT MEANS THE WHOLE DRAWING, NOT THE WHOLE WIDTH.
+     This divided by width alone. In portrait that is harmless — a plan is wider than it
+     is tall, so the width always runs out first. Turn the phone and it is wrong: at
+     852x393 a 900x620 drawing fitted to width renders 828x570, and 177px of it sits
+     below the fold, in the one orientation people actually use for this.
+     The 100% ceiling stays inline, where it stops a small drawing bloating the page, and
+     is lifted in full screen, where filling the glass is the whole point — the drawing
+     is an SVG, so scaling it up costs nothing in sharpness. Identical to the app. */
   function fitDiagram(){
     var stage = $('diagStage'), svg = stage.querySelector('svg');
     if (!svg) return;
-    // Never past 100%: blowing a 900px drawing up to fill a desktop only makes it soft.
-    _diagZoom = Math.min(1, (stage.clientWidth - 24) / _diagBaseW);
+    var full = !!document.querySelector('#diagramModal .diag-stagewrap.fs');
+    var byW = (stage.clientWidth  - 24) / _diagBaseW;
+    var byH = (stage.clientHeight - 24) / _diagBaseH;
+    _diagZoom = full ? Math.min(byW, byH) : Math.min(1, byW, byH);
     applyDiagZoom();
   }
 
@@ -5550,7 +5628,9 @@ html[data-theme="light"] .logo-l{display:initial}
     var svg = $('diagStage').querySelector('svg');
     var vb = svg && svg.getAttribute('viewBox');
     _diagBaseW = vb ? (Number(vb.split(/\s+/)[2]) || 900) : 900;
+    _diagBaseH = vb ? (Number(vb.split(/\s+/)[3]) || 620) : 620;
     $('diagMeasure').textContent = d.to_scale ? 'Redraw with new measurements' : 'Add measurements';
+    setDiagFullscreen(false);
     openModal('diagramModal');
     setTimeout(fitDiagram, 30);   // the stage has no width until the sheet is on screen
   }
@@ -5635,6 +5715,21 @@ html[data-theme="light"] .logo-l{display:initial}
     $('diagIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
     $('diagOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
     $('diagFit').addEventListener('click', fitDiagram);
+    $('diagExpand').addEventListener('click', function(){ setDiagFullscreen(); });
+    $('diagFsIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
+    $('diagFsOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
+    $('diagFsFit').addEventListener('click', fitDiagram);
+    // Turning the phone, or dragging a desktop window, changes the glass under a
+    // full-screen drawing. iOS reports rotation as a resize.
+    window.addEventListener('resize', function(){
+      if (document.querySelector('#diagramModal .diag-stagewrap.fs')) setTimeout(fitDiagram, 60);
+    });
+    // Capture phase, so Escape leaves full screen instead of closing the whole diagram.
+    document.addEventListener('keydown', function(e){
+      if (e.key !== 'Escape') return;
+      if (!document.querySelector('#diagramModal .diag-stagewrap.fs')) return;
+      e.stopPropagation(); setDiagFullscreen(false);
+    }, true);
     wireDiagramGestures();
     $('diagMeasure').addEventListener('click', function(){
       $('measureText').value = '';
