@@ -978,7 +978,11 @@ footer{border-top:1px solid var(--border);background:var(--bg-deep);padding:34px
   }
   /* The transcript is the only thing that scrolls. */
   .foreman-shell.sheet-open .chat-stream{
-    flex:1 1 auto;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;
+    /* max-height:420px comes from the base .chat-stream rule, for the card on the home
+       page. It was never cleared here, so flex:1 could not grow past 420px however tall
+       the sheet was — the conversation stopped mid-screen and everything below it sat on
+       a band of dead space. That cap is the whole reason this looked wrong on an iPad. */
+    flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;-webkit-overflow-scrolling:touch;
     border:0;border-radius:0;margin:0;padding:16px
   }
   .foreman-shell.sheet-open .chat-input-label{display:none}
@@ -1187,8 +1191,8 @@ body.panel-open .detail-grid{display:grid}
   cursor:pointer}
 .panel-fs-x:hover{border-color:rgba(var(--green-rgb),.45);color:var(--green)}
 /* Same control, but this one sits in a page header rather than a sheet head. */
-.work-head{position:relative}
-.page-x{position:absolute;top:0;right:0;width:44px;height:44px;z-index:2}
+.page-x-row{display:flex;justify-content:flex-end;margin-bottom:10px}
+.page-x{position:static;width:44px;height:44px;flex:0 0 auto}
 /* The page behind must not scroll under the sheet. */
 body.panel-open{overflow:hidden}
 .panel-expand{width:30px;height:30px;flex:0 0 auto;border-radius:9px;
@@ -1575,7 +1579,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v80</span>
+    <span class="site-ver" id="siteVer">v81</span>
   </div>
 
   <div class="nav-links">
@@ -1959,12 +1963,13 @@ html[data-theme="light"] .logo-l{display:initial}
 
 <section class="section" style="padding-top:44px">
   <div class="wrap">
-    <div class="work-head">
-      <!-- Top right of the page, level with the eyebrow — the same corner every sheet
-           puts its × in, so there is one place to look on every full-screen thing. It was
-           sitting in the button row next to + New Project, which is not a corner and does
-           not read as "close". -->
+    <!-- Its own line above everything, right aligned. Absolutely positioning it over
+         .work-head put it on top of Send a Copy, because that row is flex-end aligned and
+         wraps — there is no fixed corner to aim at. A row of its own cannot collide. -->
+    <div class="page-x-row">
       <button class="panel-fs-x page-x" type="button" id="projPageClose" aria-label="Close">&#10005;</button>
+    </div>
+    <div class="work-head">
       <div>
         <div class="eyebrow">Projects</div>
         <h2 class="h-lg" id="projHeading">Your jobs</h2>
@@ -4194,15 +4199,34 @@ html[data-theme="light"] .logo-l{display:initial}
         : '<div class="note-block">No Build Notes yet. Ask Foreman to build the plan and they will appear here.</div>');
       wireDiagramCards();
 
-      var lists = await sb.from('buildr_project_item_lists').select('id').eq('project_id', id).limit(5);
-      var listIds = ((lists && lists.data) || []).map(function(x){ return x.id; });
+      var lists = await sb.from('buildr_project_item_lists')
+        .select('id,raw_text').eq('project_id', id)
+        .order('created_at', { ascending:false }).limit(5);
+      var listRows = (lists && lists.data) || [];
+      var listIds = listRows.map(function(x){ return x.id; });
       if (listIds.length){
+        /* COLUMN NAMES COME FROM WHAT THE WRITERS WRITE.
+           This asked for name, title and query. The column is item_name — both surfaces
+           insert { item_list_id, project_id, item_name, position, user_id } and neither
+           has ever written any of the three this was selecting. PostgREST answers a
+           missing column with an error rather than an exception, so data came back null,
+           the list rendered empty, and the panel said "No item list yet." while the app
+           showed fourteen items for the same project. Same mistake as reading
+           buildr_project_notes.notes when the column is body. */
         var items = await sb.from('buildr_project_item_list_items')
-          .select('name,title,query').in('item_list_id', listIds).limit(60);
+          .select('item_name,position').in('item_list_id', listIds)
+          .order('position', { ascending:true }).limit(60);
+        if (items && items.error) console.warn('item list read failed:', items.error);
         var irows = (items && items.data) || [];
-        $('projItems').innerHTML = irows.length
-          ? irows.map(function(it){
-              var label = it.name || it.title || it.query || '';
+        /* A list saved before item rows existed carries its contents in raw_text, one per
+           line. The app already falls back to that; the website did not, so those lists
+           showed as empty here and populated there. */
+        var labels = irows.length
+          ? irows.map(function(it){ return it.item_name || ''; })
+          : String((listRows[0] && listRows[0].raw_text) || '')
+              .split('\n').map(function(x){ return x.trim(); }).filter(Boolean);
+        $('projItems').innerHTML = labels.length
+          ? labels.map(function(label){
               return '<span class="item-chip" data-search="' + escapeHtml(label) + '">' + escapeHtml(label) + '</span>';
             }).join('')
           : 'No item list yet.';
