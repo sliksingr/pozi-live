@@ -1143,7 +1143,37 @@ body.sheet-locked{overflow:hidden}
 .diag-share svg{flex:none}
 /* pan-x pan-y lets one finger scroll the drawing while the pinch handler keeps the
    two-finger gesture for zooming the drawing rather than the whole page. */
-.diag-stage{overflow:auto;background:#0f0f1a;padding:12px;border-radius:12px;
+/* ── THE DIAGRAM'S OWN PALETTE ─────────────────────────────────────────────
+   buildr-diagram.js stopped baking hex into the drawing and now names every colour, so
+   these decide whether a stored SVG renders dark or light. The drawing is injected inline,
+   so this cascades into it: flipping the theme recolours it in the same repaint as the
+   rest of the page — no redraw, no second copy, no request.
+   Defined on :root rather than on the stage, so a diagram shown anywhere (an expanded
+   sheet today, a thumbnail later) is themed without anyone remembering to opt in.
+   Dark values are stated even though they match the renderer's own fallbacks: the
+   fallbacks exist for places this CSS cannot reach — the PNG rasterise, an older build —
+   and a drawing should not depend on them when the page is right here.
+   The six role colours keep their hue and drop in lightness, so Lavender stays the amber
+   one and Ornamental Grass stays the violet one in both themes. */
+:root{
+  --dg-bg:#0f0f1a;   --dg-ink:#e9e9f2;  --dg-mute:#8a8aa6; --dg-line:#2a2a3e;
+  --dg-green:#00ff88;--dg-blue:#4d94ff;--dg-amber:#ffd166;
+  --dg-grain:#171726;--dg-solid:#15151f;
+  --dg-r0:#00ff88;--dg-r1:#9b8cff;--dg-r2:#ffd166;--dg-r3:#ff6b6b;--dg-r4:#4dd4ff;--dg-r5:#ff9f4d;
+}
+html[data-theme="light"]{
+  --dg-bg:#ffffff;   --dg-ink:#0f1220;  --dg-mute:#5f6478; --dg-line:#c9cddd;
+  --dg-green:#0a8f4d;--dg-blue:#1452b8;--dg-amber:#8a5a00;
+  --dg-grain:#f4f5f9;--dg-solid:#eceef5;
+  --dg-r0:#0a8f4d;--dg-r1:#5b45c4;--dg-r2:#9a6b00;--dg-r3:#c22f2f;--dg-r4:#0a6f93;--dg-r5:#b05000;
+}
+/* A drawing is read on paper, so the stage stops being permanently dark and follows it.
+   This is also what fixes the expand control vanishing in light mode: it was a near-black
+   icon on a dark pill because the stage was hardcoded #0f0f1a while the controls took
+   light-mode tokens. With the stage themed, the controls are correct on their own. */
+.diag-stage{background:var(--dg-bg)}
+.diag-stagewrap.fs{background:var(--dg-bg)}
+.diag-stage{overflow:auto;padding:12px;border-radius:12px;
   border:1px solid var(--border);max-height:72vh;min-height:52vh;
   touch-action:pan-x pan-y;-webkit-overflow-scrolling:touch}
 /* iOS Safari inflates text inside narrow block containers unless told not to — a flex
@@ -1454,7 +1484,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v73</span>
+    <span class="site-ver" id="siteVer">v74</span>
   </div>
 
   <div class="nav-links">
@@ -5697,7 +5727,25 @@ html[data-theme="light"] .logo-l{display:initial}
        1. navigator.share with a file — the real share sheet on a phone.
        2. a download, for desktop browsers that have no share sheet.
        3. nothing else needed; the download covers every remaining case.        */
+  /* THE PNG LEAVES POZi, SO IT IS ALWAYS THE LIGHT DRAWING.
+     A PNG is pixels. It lands in Messages or an email, where nothing knows POZi has themes
+     and nothing will ever redraw it — so the only question is which one to bake, and
+     dark-on-white is how a plan is read, what prints, and what a client expects.
+     It also has to be forced rather than inherited: the rasterise loads the SVG through an
+     <img>, which is a separate document that page CSS cannot reach, so without this the
+     var() fallbacks win and every shared drawing comes out dark whatever the sender was
+     looking at. Injected right after the opening <svg> tag. A diagram made before the
+     renderer started naming its colours has hex baked in, ignores this, and exports dark —
+     the same way it displays, so the file still matches what was on screen. */
+  function svgForExport(svgText){
+    var s = String(svgText);
+    var i = s.indexOf('>');
+    if (i < 0 || !/^<svg/i.test(s.trim())) return s;
+    return s.slice(0, i + 1) + '<style>svg{--dg-bg:#ffffff; --dg-ink:#0f1220; --dg-mute:#5f6478; --dg-line:#c9cddd; --dg-green:#0a8f4d;--dg-blue:#1452b8;--dg-amber:#8a5a00; --dg-grain:#f4f5f9;--dg-solid:#eceef5; --dg-r0:#0a8f4d;--dg-r1:#5b45c4;--dg-r2:#9a6b00;--dg-r3:#c22f2f;--dg-r4:#0a6f93;--dg-r5:#b05000;}</style>' + s.slice(i + 1);
+  }
+
   function svgToPngBlob(svgText, scale){
+    svgText = svgForExport(svgText);
     return new Promise(function(resolve, reject){
       var vb = String(svgText).match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [];
       var w = Number(vb[1]) || 900, h = Number(vb[2]) || 700;
@@ -5708,7 +5756,7 @@ html[data-theme="light"] .logo-l{display:initial}
         var ctx = c.getContext('2d');
         // The SVG paints its own background, but a flat fill first guards against a
         // transparent edge if the drawing is ever rounded or inset.
-        ctx.fillStyle = '#0f0f1a';
+        ctx.fillStyle = '#ffffff';   // matches the light drawing being baked
         ctx.fillRect(0, 0, c.width, c.height);
         ctx.drawImage(img, 0, 0, c.width, c.height);
         c.toBlob(function(b){
