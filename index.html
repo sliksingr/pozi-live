@@ -982,6 +982,15 @@ footer{border-top:1px solid var(--border);background:var(--bg-deep);padding:34px
     border:0;border-radius:0;margin:0;padding:16px
   }
   .foreman-shell.sheet-open .chat-input-label{display:none}
+  /* Everything below the input was pinned to the bottom of the sheet and the conversation
+     got whatever was left — on an iPad that was barely half the screen. The disclaimer
+     goes (it is on every page and inside the legal modal), and the two action rows
+     collapse to a single line each instead of a button plus a sentence of hint. */
+  .foreman-shell.sheet-open .disclaimer-note,
+  .foreman-shell.sheet-open .chat-save-hint{display:none}
+  .foreman-shell.sheet-open .chat-save-row{
+    flex:0 0 auto;padding:8px 12px 0;margin:0;gap:8px}
+  .foreman-shell.sheet-open .chat-save-row .btn{padding:9px 16px;font-size:13px}
   .foreman-shell.sheet-open .chat-input-row{
     flex:0 0 auto;flex-direction:row;align-items:flex-end;gap:8px;
     padding:10px 12px calc(10px + env(safe-area-inset-bottom));
@@ -1134,6 +1143,23 @@ body.sheet-locked{overflow:hidden}
    copy of notes, items or photos, so there is still one renderer and one place each
    thing is written. It also fixes Build Notes feeling cramped: .panel-scroll caps at
    400px, which is right for an overview and wrong when you are reading. */
+/* THE STACKED PAGE IS NOT A DESTINATION ANY MORE.
+   Four panels down one scrolling column was the thing being complained about: everything
+   compressed, and closing a sheet dropped you right back onto it. The panels still have
+   to be IN the document — a sheet is the panel promoted, not a copy — so they are kept
+   displayed only while one of them is open, where the full-screen sheet covers them
+   anyway. The rest of the time the project page shows four buttons and nothing else. */
+.detail-grid{display:none}
+body.panel-open .detail-grid{display:grid}
+.proj-tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:4px}
+@media(max-width:560px){.proj-tools{grid-template-columns:1fr}}
+.proj-tool{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  min-height:76px;padding:0 20px;border-radius:18px;text-align:left;cursor:pointer;
+  border:1px solid rgba(var(--green-rgb),.28);background:rgba(var(--green-rgb),.06);
+  transition:transform .15s,border-color .15s}
+.proj-tool:hover{transform:translateY(-2px);border-color:rgba(var(--green-rgb),.55)}
+.proj-tool-name{font-family:var(--fh);font-weight:800;font-size:17px;color:var(--text)}
+.proj-tool-n{font-size:13px;font-weight:700;color:var(--green)}
 .panel-fs-head{display:none}
 .panel.fs{
   position:fixed;inset:0;z-index:1100;margin:0;border:0;border-radius:0;
@@ -1157,6 +1183,8 @@ body.sheet-locked{overflow:hidden}
   border:1px solid var(--border);background:rgba(var(--raise-rgb),.05);color:var(--text);
   cursor:pointer}
 .panel-fs-x:hover{border-color:rgba(var(--green-rgb),.45);color:var(--green)}
+/* Same control, but this one sits in a page header rather than a sheet head. */
+.page-x{position:static;width:44px;height:44px;flex:0 0 auto}
 /* The page behind must not scroll under the sheet. */
 body.panel-open{overflow:hidden}
 .panel-expand{width:30px;height:30px;flex:0 0 auto;border-radius:9px;
@@ -1543,7 +1571,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v78</span>
+    <span class="site-ver" id="siteVer">v79</span>
   </div>
 
   <div class="nav-links">
@@ -1934,6 +1962,9 @@ html[data-theme="light"] .logo-l{display:initial}
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
         <button class="btn btn-p" id="projNew">+ New Project</button>
+        <!-- Every other full-screen thing closes with an × at the top right; this page
+             filled the screen the same way and had no way out but the menu. -->
+        <button class="panel-fs-x page-x" type="button" id="projPageClose" aria-label="Close">&#10005;</button>
         <button class="btn btn-s" id="projBack" style="display:none">← All projects</button>
         <!-- Sends the WHOLE project to someone else as their own copy. Sits beside Delete
              rather than in the Photos panel, because unlike the client link this is not
@@ -1962,6 +1993,20 @@ html[data-theme="light"] .logo-l{display:initial}
 
     <!-- detail -->
     <div id="projDetail" class="hidden">
+      <!-- The four category buttons, which is all this page shows now. The panels below
+           are no longer something you scroll through — they exist only to be promoted
+           into a full-screen sheet, so the page that used to stack four compressed
+           panels on top of each other is gone. Same shape as the app's project view. -->
+      <div class="proj-tools" id="projTools">
+        <button class="proj-tool" type="button" data-tool="chat">
+          <span class="proj-tool-name">Foreman</span><span class="proj-tool-n" id="ptChat"></span></button>
+        <button class="proj-tool" type="button" data-tool="notes">
+          <span class="proj-tool-name">Build Notes</span><span class="proj-tool-n" id="ptNotes"></span></button>
+        <button class="proj-tool" type="button" data-tool="list">
+          <span class="proj-tool-name">Item List</span><span class="proj-tool-n" id="ptList"></span></button>
+        <button class="proj-tool" type="button" data-tool="photos">
+          <span class="proj-tool-name">Photos</span><span class="proj-tool-n" id="ptPhotos"></span></button>
+      </div>
       <div class="detail-grid">
         <div class="detail-col">
           <div class="panel" data-panel="chat">
@@ -5930,6 +5975,8 @@ html[data-theme="light"] .logo-l{display:initial}
     $('diagIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
     $('diagOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
     $('diagFit').addEventListener('click', fitDiagram);
+    var ppc = $('projPageClose');
+    if (ppc) ppc.addEventListener('click', function(){ showPage('home'); });
     $('diagDelete').addEventListener('click', deleteDiagramWeb);
     $('diagExpand').addEventListener('click', function(){ setDiagFullscreen(); });
     $('diagFsIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
@@ -6383,8 +6430,15 @@ html[data-theme="light"] .logo-l{display:initial}
     if (tools) tools.classList.remove('hidden');
     if (toolsLabel) toolsLabel.classList.remove('hidden');
 
-    var chatEl = $('mToolChat');
-    if (chatEl) chatEl.textContent = String(history.filter(function(m){ return m && m.text; }).length);
+    // The menu's tools and the project page's four buttons are the same four things, so
+    // they are filled from the same counts rather than from a second query each.
+    function setBoth(menuId, pageId, val){
+      if ($(menuId)) $(menuId).textContent = String(val);
+      if ($(pageId)) $(pageId).textContent = String(val);
+    }
+
+    setBoth('mToolChat', 'ptChat',
+      history.filter(function(m){ return m && m.text; }).length);
 
     try {
       var meta = await sb.from('buildr_projects').select('name,title').eq('id', homeProjectId).maybeSingle();
@@ -6394,9 +6448,9 @@ html[data-theme="light"] .logo-l{display:initial}
 
     try {
       var c = (await projectCountsBulk([homeProjectId]))[homeProjectId] || {};
-      if ($('mToolNotes'))  $('mToolNotes').textContent  = String(c.notes  || 0);
-      if ($('mToolList'))   $('mToolList').textContent   = String(c.lists  || 0);
-      if ($('mToolPhotos')) $('mToolPhotos').textContent = String(c.photos || 0);
+      setBoth('mToolNotes',  'ptNotes',  c.notes  || 0);
+      setBoth('mToolList',   'ptList',   c.lists  || 0);
+      setBoth('mToolPhotos', 'ptPhotos', c.photos || 0);
     } catch(e){ console.warn('menu counts failed:', e); }
   }
 
@@ -6414,26 +6468,39 @@ html[data-theme="light"] .logo-l{display:initial}
     }
 
     if (!homeProjectId || !currentUser) { showPage('home'); return; }
+    // Taken before showPage, not after: the sheet is opened from the project page either
+    // way, so asking "what page are we on?" inside openPanelSheet always answered
+    // "projects" and closing could never send you back to where you actually were.
+    var from = document.querySelector('.page.active');
+    var returnTo = from ? from.id.replace(/^page-/, '') : 'home';
     showPage('projects');
     await openProject(homeProjectId);
     // Straight into the category, full screen, the way the app does it. Scrolling to a
     // section left the chat sitting on top of whatever you came to look at, and made
     // Continue-conversation behave differently from the other three.
-    openPanelSheet(t.getAttribute('data-tool'));
+    openPanelSheet(t.getAttribute('data-tool'), returnTo);
   });
 
   /* ── PANELS AS SHEETS ──────────────────────────────────────────────────────
      Promotes the panel that is already on the page. The chat keeps its own sheet because
      it has an input and is opened from the home page too — one full-screen chat, not two. */
+  /* Where you were when the sheet opened. Opening one from the home tiles used to leave
+     you on the project page after you closed it — a page you never asked to visit. */
+  var _panelReturnPage = null;
+
   function closePanelSheet(){
     var open = document.querySelector('.panel.fs');
     if (!open) return false;
     open.classList.remove('fs');
     document.body.classList.remove('panel-open');
+    if (_panelReturnPage && _panelReturnPage !== 'projects'){
+      showPage(_panelReturnPage);
+    }
+    _panelReturnPage = null;
     return true;
   }
 
-  function openPanelSheet(which){
+  function openPanelSheet(which, returnTo){
     /* The chat sheet is the nicer one — it is the same surface the home page uses — but it
        is deliberately phone-and-tablet only: openChatSheet starts with
        `if (!sheetWidth()) return;`, and sheetWidth is max-width:1024px. An iPad in
@@ -6444,7 +6511,17 @@ html[data-theme="light"] .logo-l{display:initial}
        three — it has its own input and send, so it is a working chat either way. Both
        routes end up as the same thing from the person's side: chat, full screen, with a
        way out. */
-    if (which === 'chat' && sheetWidth()){ openChatSheet(); return; }
+    _panelReturnPage = returnTo || null;   // nothing passed = opened from the project page
+    if (which === 'chat' && sheetWidth()){
+      /* The chat sheet's markup lives inside page-home, and the caller has just switched
+         to page-projects — so adding .sheet-open to a shell inside a hidden page opened
+         nothing at all. Show the page that owns the sheet first. It is covered by the
+         sheet anyway (fixed, inset:0), and closing then lands on home, which is where
+         you want to be to pick another category. */
+      showPage('home');
+      openChatSheet();
+      return;
+    }
     var panel = document.querySelector('.panel[data-panel="' + which + '"]');
     if (!panel) return;
     closePanelSheet();
@@ -6623,6 +6700,7 @@ html[data-theme="light"] .logo-l{display:initial}
   }
 
   function closeChatSheet(){
+    _panelReturnPage = null;   // the sheet lives on home and leaves you there
     paintForemanLaunch();   // card shows the newest reply the moment the sheet closes
     var sh = $('foremanShell');
     if (sh) sh.classList.remove('sheet-open');
