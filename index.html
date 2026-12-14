@@ -1127,6 +1127,9 @@ body.sheet-locked{overflow:hidden}
   transition:transform .18s,border-color .18s;
 }
 .proj-card:hover{transform:translateY(-2px);border-color:rgba(var(--green-rgb),.26)}
+/* Where this project has been sent. Green because it is a fact about the project, not a
+   warning about it, and it only appears on a project that has actually gone somewhere. */
+.proj-sent{margin-top:4px;font-size:12px;font-weight:700;color:rgba(var(--green-rgb),.9)}
 .proj-name{font-family:var(--fb);font-weight:800;font-size:15.5px;letter-spacing:-.01em;margin-bottom:7px}
 .proj-meta{font-size:12px;color:var(--muted);line-height:1.5}
 /* Counts sit under the date as their own line, matching the app's project rows. */
@@ -1228,6 +1231,22 @@ body.panel-open{overflow:hidden}
 .diag-flag{color:#ffd166;font-weight:700;white-space:nowrap}
 .diag-flag.ok{color:var(--green)}
 .diag-toolbar{display:flex;gap:8px;align-items:center;padding:10px 0 12px;flex-wrap:wrap}
+
+/* Below 900px two things go wrong at once: there is no room for a row of controls, and
+   the phone rule that makes .btn full-width with 16px of padding takes hold — a rule
+   meant for page-level actions like Sign in, where the button IS the screen. Above a
+   drawing that left three stacked slabs taller than the drawing itself. So in that range
+   only: Add measurements takes a row of its own because its label is long, Share and
+   Delete split the next one, and all three get a size of their own rather than that
+   full-width rule being loosened for every button on the site. Wider than 900px the
+   toolbar is the flex row it has always been. */
+@media(max-width:900px){
+  .diag-toolbar{display:grid;grid-template-columns:1fr 1fr}
+  .diag-toolbar .diag-measure{grid-column:1 / -1}
+  .diag-toolbar .btn{width:auto;padding:9px 12px;font-size:12px;line-height:1.2;
+    min-height:0;justify-content:center}
+  .diag-toolbar .diag-share svg{width:14px;height:14px}
+}
 .diag-zoom{font-size:12px;color:var(--muted);min-width:46px}
 .diag-share{display:inline-flex;align-items:center;gap:6px}
 .diag-share svg{flex:none}
@@ -1579,7 +1598,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v84</span>
+    <span class="site-ver" id="siteVer">v86</span>
   </div>
 
   <div class="nav-links">
@@ -2402,25 +2421,26 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="sheet-title" id="diagTitle">Plan view</div>
     </div>
     <div class="sheet-body">
+      <!-- No zoom controls here. Minus / Fit / plus / percentage cost three rows of
+           chrome above the drawing on a phone, to do a job the full-screen button does
+           better — and pinch already works inline. The overlay keeps its own zoom bar,
+           which is where zooming actually belongs. -->
       <div class="diag-toolbar">
-        <button class="btn btn-s" type="button" id="diagOut">&minus;</button>
-        <button class="btn btn-s" type="button" id="diagFit">Fit</button>
-        <button class="btn btn-s" type="button" id="diagIn">+</button>
-        <span class="diag-zoom" id="diagZoomLabel">100%</span>
-        <button class="btn btn-s" type="button" id="diagMeasure">Add measurements</button>
+        <button class="btn btn-s diag-measure" type="button" id="diagMeasure">Add measurements</button>
         <!-- The standard share glyph, drawn inline so it needs no asset and inherits the
              button's colour. On a phone this opens the real share sheet; on a desktop it
              falls back to a download. -->
-        <!-- Delete lives in the sheet, not on the cards. On a card it sits next to
-             eleven others and is one mis-tap from destroying work; here the diagram you
-             are deleting is the one filling the screen. -->
-        <button class="btn btn-s diag-del" type="button" id="diagDelete">Delete</button>
         <button class="btn btn-s diag-share" type="button" id="diagShare" aria-label="Share this diagram">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
                stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M12 16V3"/><path d="M8 7l4-4 4 4"/><path d="M4 13v6a2 2 0 002 2h12a2 2 0 002-2v-6"/>
           </svg><span id="diagShareLabel">Share</span>
         </button>
+        <!-- Share first, Delete second: the routine action gets the left slot where the
+             thumb lands, and the destructive one is not the first thing reached for.
+             Delete lives in the sheet rather than on the cards, where it would sit beside
+             every other version and be one mis-tap from destroying work. -->
+        <button class="btn btn-s diag-del" type="button" id="diagDelete">Delete</button>
       </div>
       <div class="diag-stagewrap">
         <div class="diag-stage" id="diagStage"></div>
@@ -4115,16 +4135,19 @@ html[data-theme="light"] .logo-l{display:initial}
       $('projEmpty').classList.toggle('hidden', rows.length > 0);
 
       var counts = await projectCountsBulk(rows.map(function(p){ return p.id; }));
+      var sent = await handoffStatusBulk();
 
       grid.innerHTML = rows.map(function(p){
         var when = p.updated_at || p.created_at;
         var ago = projectDateLabel(when);
         var exact = when ? new Date(when).toLocaleString() : '';
         var c = counts[p.id] || { lists:0, notes:0, photos:0, searches:0 };
+        var sl = sentLabel(sent[p.id]);
         return '<button class="proj-card" data-proj="' + escapeHtml(p.id) + '"' +
           (exact ? ' title="Last worked on ' + escapeHtml(exact) + '"' : '') + '>' +
           '<div class="proj-name">' + escapeHtml(p.name || p.title || 'Untitled project') + '</div>' +
           '<div class="proj-meta">' + (ago ? 'Last worked on ' + escapeHtml(ago) : 'No activity yet') + '</div>' +
+          (sl ? '<div class="proj-sent">' + escapeHtml(sl) + '</div>' : '') +
           '<div class="proj-counts">' + c.lists + ' item lists · ' + c.notes + ' notes · ' +
             c.photos + ' photos · ' + c.searches + ' searches</div>' +
           '<div class="proj-open">Open →</div></button>';
@@ -5798,9 +5821,11 @@ html[data-theme="light"] .logo-l{display:initial}
     var cy = prevH ? (stage.scrollTop  + stage.clientHeight / 2) / prevH : 0.5;
 
     svg.style.width = Math.round(_diagBaseW * _diagZoom) + 'px';
-    $('diagZoomLabel').textContent = Math.round(_diagZoom * 100) + '%';
-    var fsz = $('diagFsZoom');
-    if (fsz) fsz.textContent = $('diagZoomLabel').textContent;
+    // The inline readout is gone with the inline zoom buttons, so this writes only to
+    // whichever of the two still exists rather than assuming both do.
+    var pct = Math.round(_diagZoom * 100) + '%';
+    var lbl = $('diagZoomLabel'); if (lbl) lbl.textContent = pct;
+    var fsz = $('diagFsZoom');    if (fsz) fsz.textContent = pct;
 
     requestAnimationFrame(function(){
       stage.scrollLeft = Math.max(0, cx * svg.clientWidth  - stage.clientWidth  / 2);
@@ -6019,9 +6044,6 @@ html[data-theme="light"] .logo-l{display:initial}
 
   function wireDiagrams(){
     $('diagShare').addEventListener('click', shareDiagram);
-    $('diagIn').addEventListener('click', function(){ setDiagZoom(_diagZoom * 1.35); });
-    $('diagOut').addEventListener('click', function(){ setDiagZoom(_diagZoom / 1.35); });
-    $('diagFit').addEventListener('click', fitDiagram);
     var ppc = $('projPageClose');
     if (ppc) ppc.addEventListener('click', function(){ showPage('home'); });
     $('diagDelete').addEventListener('click', deleteDiagramWeb);
@@ -6082,6 +6104,26 @@ html[data-theme="light"] .logo-l{display:initial}
     var btn = $('projSendCopy');
     if (!btn) return;
     btn.style.display = (currentUser && activeProject && canSendCopy()) ? '' : 'none';
+  }
+
+  /* Where this person's projects have been sent. One request for the whole list, like
+     projectCountsBulk — asking per card would be a round trip a card. Never throws: a
+     project list must still paint for somebody who has never sent anything, and for an
+     account where Send a Copy is not switched on at all. */
+  async function handoffStatusBulk(){
+    try {
+      if (!canSendCopy()) return {};
+      var out = await copyApi({ action: 'status' });
+      return (out && out.projects) || {};
+    } catch(e){ return {}; }
+  }
+
+  // "Sent to 1 person", not "sent to 1 people". Nothing at all when it was never sent.
+  function sentLabel(st){
+    if (!st) return '';
+    if (st.people > 0) return 'Sent to ' + st.people + (st.people === 1 ? ' person' : ' people');
+    if (st.live > 0) return 'Link out — not opened yet';
+    return '';
   }
 
   async function copyApi(body){
