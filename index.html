@@ -1130,6 +1130,15 @@ body.sheet-locked{overflow:hidden}
 /* Where this project has been sent. Green because it is a fact about the project, not a
    warning about it, and it only appears on a project that has actually gone somewhere. */
 .proj-sent{margin-top:4px;font-size:12px;font-weight:700;color:rgba(var(--green-rgb),.9)}
+/* The view picker. Four small chips rather than a dropdown: all four options are worth
+   seeing at once, and on a phone a chip is a bigger target than a select. */
+.diag-views{display:flex;gap:6px;flex-wrap:wrap}
+.diag-view{appearance:none;background:transparent;color:var(--muted);cursor:pointer;
+  border:1px solid var(--border);border-radius:999px;padding:7px 12px;font-size:12px;
+  font-weight:700;font-family:inherit;line-height:1}
+.diag-view:hover{color:var(--text);border-color:rgba(var(--green-rgb),.4)}
+.diag-view.on{color:#05120b;background:rgba(var(--green-rgb),.92);
+  border-color:rgba(var(--green-rgb),.92)}
 .proj-name{font-family:var(--fb);font-weight:800;font-size:15.5px;letter-spacing:-.01em;margin-bottom:7px}
 .proj-meta{font-size:12px;color:var(--muted);line-height:1.5}
 /* Counts sit under the date as their own line, matching the app's project rows. */
@@ -1318,6 +1327,23 @@ html[data-theme="light"]{
 .diag-stagewrap.fs .diag-expand{top:calc(env(safe-area-inset-top, 0px) + 10px)}
 .diag-stagewrap.fs .diag-expand .ic-open{display:none}
 .diag-stagewrap.fs .diag-expand .ic-close{display:block}
+/* The sheet switcher. Pinned to the bottom like the zoom bar rather than placed above
+   the drawing, because the place you most want to flip between sheets is full screen,
+   and anything in the toolbar is gone the moment you get there. Hidden entirely on a
+   single-sheet drawing — a tab strip with one tab is furniture. The chips are .sheet-chip
+   and NOT .diag-sheet: that name was already taken by the diagram modal's own container,
+   and styling it as a pill quietly restyled the whole sheet. */
+.diag-sheets{display:none;position:absolute;left:50%;transform:translateX(-50%);
+  bottom:14px;z-index:5;gap:6px;align-items:center;padding:7px 10px;border-radius:999px;
+  background:rgba(15,15,26,.93);border:1px solid var(--border);
+  max-width:calc(100% - 24px);overflow-x:auto;-webkit-overflow-scrolling:touch}
+.diag-sheets.on{display:flex}
+.diag-stagewrap.fs .diag-sheets{bottom:calc(env(safe-area-inset-bottom, 0px) + 74px)}
+.sheet-chip{appearance:none;background:transparent;color:var(--muted);cursor:pointer;
+  border:1px solid var(--border);border-radius:999px;padding:6px 11px;font-size:12px;
+  font-weight:700;font-family:inherit;line-height:1;white-space:nowrap}
+.sheet-chip.on{color:#05120b;background:rgba(var(--green-rgb),.92);
+  border-color:rgba(var(--green-rgb),.92)}
 .diag-fsbar{display:none}
 .diag-stagewrap.fs .diag-fsbar{display:flex;position:absolute;left:50%;
   transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom, 0px) + 16px);
@@ -1598,7 +1624,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v86</span>
+    <span class="site-ver" id="siteVer">v88</span>
   </div>
 
   <div class="nav-links">
@@ -2454,6 +2480,7 @@ html[data-theme="light"] .logo-l{display:initial}
             <path d="M3 8h5V3"/><path d="M21 8h-5V3"/><path d="M3 16h5v5"/><path d="M21 16h-5v5"/>
           </svg>
         </button>
+        <div class="diag-sheets" id="diagSheets"></div>
         <div class="diag-fsbar">
           <button class="diag-fsbtn" type="button" id="diagFsOut">&minus;</button>
           <button class="diag-fsbtn" type="button" id="diagFsFit">Fit</button>
@@ -5709,7 +5736,7 @@ html[data-theme="light"] .logo-l{display:initial}
   async function loadDiagramsWeb(pid){
     try {
       var r = await sb.from('buildr_project_diagrams')
-        .select('id,title,to_scale,created_at,svg')
+        .select('id,title,to_scale,created_at,svg,kind')
         .eq('project_id', pid).order('created_at', { ascending:false }).limit(20);
       _diagrams = (r && r.data) || [];
     } catch(e){ _diagrams = []; }
@@ -5742,9 +5769,21 @@ html[data-theme="light"] .logo-l{display:initial}
     // The button is here whether or not a diagram exists yet — hiding it until there is
     // one would make the first one impossible to get. The line under it is the
     // instructions, living on the page rather than only in whatever Foreman said in chat.
+    // "Overhead plan view of this job" stopped being true the moment this could draw an
+    // elevation or a set, so the line under the button now says what the picker does.
     return '<div class="diag-strip">' +
              '<button class="btn btn-p" type="button" id="diagMakeBtn">Make a Diagram</button>' +
-             '<span class="sheet-sub" style="font-size:12.5px;margin:0">Overhead plan view of this job.</span>' +
+             '<div class="diag-views" role="group" aria-label="What to draw">' +
+               ['auto','plan','elevation','set'].map(function(v){
+                 var label = { auto:'Auto', plan:'Top view', elevation:'Elevation', set:'Full set' }[v];
+                 return '<button class="diag-view' + (diagView === v ? ' on' : '') + '" type="button" data-view="' +
+                        v + '"' + (diagView === v ? ' aria-pressed="true"' : ' aria-pressed="false"') + '>' + label + '</button>';
+               }).join('') +
+             '</div>' +
+           '</div>' +
+           '<div class="sheet-sub" style="font-size:12.5px;margin:0 0 10px">' +
+             'Auto lets Foreman choose. A top view looks down on the job, an elevation ' +
+             'looks straight at one side, and a full set draws both.' +
            '</div>' +
            '<div class="sheet-sub" style="font-size:12.5px;margin:0 0 10px">' +
              'Each one is kept — a redraw never replaces the last. Open a diagram and tap ' +
@@ -5753,9 +5792,49 @@ html[data-theme="light"] .logo-l{display:initial}
            '<div id="diagStatus" class="chat-status" style="margin-bottom:10px"></div>' + cards;
   }
 
+  /* Which view the next drawing should be. Held in memory and not saved: a choice made
+     for one job is rarely the right default for the next one, and Auto is the honest
+     starting point. Every path into makeDiagramWeb reads this, so Add measurements
+     redraws in the view you are looking at rather than silently reverting. */
+  var diagView = 'auto';
+
+  /* A REDRAW IS A NEW VERSION OF THE SAME DRAWING.
+     Every sheet in a set is regenerated together into one new row, so two angles can never
+     drift to different versions. The hole was at the other end: open a three-sheet set,
+     tap Redraw, and if the picker still said Auto you could get a single plan back — the
+     NEWEST version with fewer sheets than the one before it, which is exactly the confusion
+     the one-row-per-version model exists to prevent.
+     So opening a drawing points the picker at what you are looking at. The SVG is the
+     truth about how many sheets it has; kind settles plan against elevation for a single
+     one. A deliberate pick afterwards still stands — it is right there on screen. */
+  function viewOfDiagram(d){
+    var stage = $('diagStage');
+    var sheets = stage ? stage.querySelectorAll('g[data-sheet]').length : 0;
+    if (sheets > 1) return 'set';
+    return (d && d.kind === 'elevation') ? 'elevation' : 'plan';
+  }
+
+  function syncViewChips(){
+    document.querySelectorAll('.diag-view').forEach(function(o){
+      var on = o.getAttribute('data-view') === diagView;
+      o.classList.toggle('on', on);
+      o.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
   function wireDiagramCards(){
     var make = $('diagMakeBtn');
     if (make) make.onclick = function(){ makeDiagramWeb(''); };
+    document.querySelectorAll('.diag-view').forEach(function(el){
+      el.onclick = function(){
+        diagView = el.getAttribute('data-view') || 'auto';
+        document.querySelectorAll('.diag-view').forEach(function(o){
+          var on = o === el;
+          o.classList.toggle('on', on);
+          o.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      };
+    });
     var host = $('projNotes');
     if (!host) return;
     host.querySelectorAll('.diag-card').forEach(function(el){
@@ -5774,7 +5853,7 @@ html[data-theme="light"] .logo-l{display:initial}
       var res = await fetch(POZI_DIAGRAM_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ action:'generate', project_id: activeProject, measurements: measurements || '' })
+        body: JSON.stringify({ action:'generate', project_id: activeProject, measurements: measurements || '', view: diagView })
       });
       var out = await res.json().catch(function(){ return null; });
       if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || "Couldn't draw that. Try again in a moment.");
@@ -5897,6 +5976,55 @@ html[data-theme="light"] .logo-l{display:initial}
      The 100% ceiling stays inline, where it stops a small drawing bloating the page, and
      is lifted in full screen, where filling the glass is the whole point — the drawing
      is an SVG, so scaling it up costs nothing in sharpness. Identical to the app. */
+  /* THE SHEETS COME OUT OF THE DRAWING ITSELF.
+     buildr-diagram.js stamps every sheet group with its number, name and box, so this
+     needs no second source of truth about what is in a diagram — it reads the one it is
+     already showing. An older drawing made before sets existed simply has no groups, and
+     the strip stays hidden. */
+  function sheetGroups(){
+    var stage = $('diagStage');
+    return stage ? stage.querySelectorAll('g[data-sheet]') : [];
+  }
+
+  function paintSheetTabs(){
+    var row = $('diagSheets');
+    if (!row) return;
+    var gs = sheetGroups();
+    if (gs.length < 2){ row.innerHTML = ''; row.classList.remove('on'); return; }
+    row.innerHTML = Array.prototype.map.call(gs, function(g, i){
+      return '<button class="sheet-chip' + (i === 0 ? ' on' : '') + '" type="button" data-i="' + i + '">' +
+             escapeHtml(g.getAttribute('data-sheet') || '') + ' · ' +
+             escapeHtml(g.getAttribute('data-label') || '') + '</button>';
+    }).join('');
+    row.classList.add('on');
+    row.querySelectorAll('.sheet-chip').forEach(function(b){
+      b.onclick = function(){
+        row.querySelectorAll('.sheet-chip').forEach(function(o){ o.classList.toggle('on', o === b); });
+        gotoSheet(sheetGroups()[Number(b.getAttribute('data-i')) || 0]);
+      };
+    });
+  }
+
+  /* Deliberately not routed through applyDiagZoom: that one holds the CENTRE of the view
+     steady, which is right for a zoom button and wrong here — jumping to A3 means putting
+     A3's corner where you can see it, not keeping whatever was in the middle. */
+  function gotoSheet(g){
+    var stage = $('diagStage'), svg = stage && stage.querySelector('svg');
+    if (!svg || !g) return;
+    var sw = Number(g.getAttribute('data-w')) || _diagBaseW;
+    var sx = Number(g.getAttribute('data-x')) || 0;
+    var sy = Number(g.getAttribute('data-y')) || 0;
+    _diagZoom = Math.max(0.15, Math.min(5, (stage.clientWidth - 24) / sw));
+    svg.style.width = Math.round(_diagBaseW * _diagZoom) + 'px';
+    var pct = Math.round(_diagZoom * 100) + '%';
+    var lbl = $('diagZoomLabel'); if (lbl) lbl.textContent = pct;
+    var fsz = $('diagFsZoom');    if (fsz) fsz.textContent = pct;
+    requestAnimationFrame(function(){
+      stage.scrollLeft = Math.max(0, sx * _diagZoom - 12);
+      stage.scrollTop  = Math.max(0, sy * _diagZoom - 12);
+    });
+  }
+
   function fitDiagram(){
     var stage = $('diagStage'), svg = stage.querySelector('svg');
     if (!svg) return;
@@ -5946,7 +6074,9 @@ html[data-theme="light"] .logo-l{display:initial}
     $('diagMeasure').textContent = d.to_scale ? 'Redraw with new measurements' : 'Add measurements';
     setDiagFullscreen(false);
     openModal('diagramModal');
-    setTimeout(fitDiagram, 30);   // the stage has no width until the sheet is on screen
+    diagView = viewOfDiagram(d);
+    syncViewChips();
+    setTimeout(function(){ fitDiagram(); paintSheetTabs(); }, 30);   // the stage has no width until the sheet is on screen
   }
 
   /* ── Sharing a drawing ─────────────────────────────────────────────────
