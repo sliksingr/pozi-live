@@ -644,6 +644,18 @@ h3{font-family:var(--fb);font-weight:800;letter-spacing:-.015em;line-height:1.18
 .upgrade-actions .btn{padding:12px 20px;font-size:13px}
 .chat-status.err{color:var(--danger)}
 .chat-status.ok{color:var(--green)}
+/* THE CAP NOTICE. Nothing broke, so this is not .err; but it must not read as the help
+   text it sits directly beneath, which is how an unchanged drawing got mistaken for a new
+   one. A tinted block with a rule down its side is catchable at a glance in a way a colour
+   change on one line of small grey text is not. Blue is already a token on both surfaces
+   in both themes, so no new colour is introduced. Matches the app's .loc-hint.diag-blocked. */
+.chat-status.diag-blocked{
+  color:var(--text);font-size:13px;line-height:1.5;
+  background:rgba(var(--blue-rgb),.10);
+  border-left:3px solid var(--blue);
+  border-radius:0 8px 8px 0;
+  padding:10px 12px;margin:9px 0 12px
+}
 
 .presets{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
 .preset{
@@ -1624,7 +1636,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v88</span>
+    <span class="site-ver" id="siteVer">v89</span>
   </div>
 
   <div class="nav-links">
@@ -5842,6 +5854,36 @@ html[data-theme="light"] .logo-l{display:initial}
     });
   }
 
+  /* ONE WAY TO WRITE THE DIAGRAM STATUS LINE. Mirrors the app's showDiagStatus().
+     Two places set textContent and className directly, and both stamped 'chat-status err'
+     on ANY failure — so hitting the daily cap was painted in the danger colour, as though
+     something had broken. A cap is not a fault; it needs to stand out from the help text
+     above it without claiming to be an error.
+
+     A cap refusal carries next_at. The server sends an INSTANT and never a clock time,
+     because it has no idea what time zone the person is in; turning it into a local time
+     is this side's job, the same division of labour the chat limits already use. */
+  function showDiagStatus(msg, payload){
+    var slot = $('diagStatus');
+    if (!slot) return;
+    var capped = !!(payload && payload.capped);
+    var text = msg || '';
+    if (capped && payload.next_at){
+      var t = new Date(payload.next_at), now = new Date();
+      if (!isNaN(t.getTime())){
+        var clock = t.toLocaleTimeString([], { hour:'numeric', minute:'2-digit' });
+        var sameDay  = t.toDateString() === now.toDateString();
+        var tomorrow = t.toDateString() === new Date(now.getTime() + 86400000).toDateString();
+        var when = sameDay ? 'at ' + clock
+                 : tomorrow ? 'tomorrow at ' + clock
+                 : t.toLocaleDateString([], { weekday:'long' }) + ' at ' + clock;
+        text += ' You can draw again ' + when + '.';
+      }
+    }
+    slot.textContent = text;
+    slot.className = 'chat-status' + (capped ? ' diag-blocked' : ' err');
+  }
+
   async function makeDiagramWeb(measurements){
     if (!activeProject) return;
     var btn = $('diagMakeBtn');
@@ -5856,13 +5898,17 @@ html[data-theme="light"] .logo-l{display:initial}
         body: JSON.stringify({ action:'generate', project_id: activeProject, measurements: measurements || '', view: diagView })
       });
       var out = await res.json().catch(function(){ return null; });
-      if (!res.ok || !out || !out.ok) throw new Error((out && out.error) || "Couldn't draw that. Try again in a moment.");
+      if (!res.ok || !out || !out.ok){
+        // The refusal carries capped/next_at, which a bare Error(string) would throw away.
+        var err = new Error((out && out.error) || "Couldn't draw that. Try again in a moment.");
+        err.payload = out || null;
+        throw err;
+      }
       await loadDiagramsWeb(activeProject);
       repaintDiagrams();
       openDiagramWeb(out.id);   // you asked for a drawing, so look at the drawing
     } catch(e){
-      var slot = $('diagStatus');
-      if (slot){ slot.textContent = e.message || "Couldn't draw that."; slot.className = 'chat-status err'; }
+      showDiagStatus(e.message || "Couldn't draw that.", e.payload);
     } finally {
       if ($('diagMakeBtn')){ $('diagMakeBtn').disabled = false; $('diagMakeBtn').textContent = 'Make a Diagram'; }
     }
@@ -6165,8 +6211,7 @@ html[data-theme="light"] .logo-l{display:initial}
       // AbortError is the person tapping Cancel on the share sheet. Not a failure, and
       // telling them something went wrong when they chose to back out is just wrong.
       if (e && e.name === 'AbortError') return;
-      var slot = $('diagStatus');
-      if (slot){ slot.textContent = (e && e.message) || "Couldn't share that one."; slot.className = 'chat-status err'; }
+      showDiagStatus((e && e.message) || "Couldn't share that one.");
     } finally {
       if (label) label.textContent = was;
     }
