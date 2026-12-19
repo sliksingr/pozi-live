@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v99</span>
+    <span class="site-ver" id="siteVer">v100</span>
   </div>
 
   <div class="nav-links">
@@ -3961,34 +3961,64 @@ html[data-theme="light"] .logo-l{display:initial}
 
 
 
-  function wireItemRows(host){
-      if (!host) return;
-      host.addEventListener('click', async function(e){
-        var row = e.target.closest('[data-search]');
-        if (!row) return;
+  /* Tapping a row sources it; tapping the circle ticks it off. The circle is checked
+     FIRST and returns, because it sits INSIDE the row — without that, ticking something
+     off would also throw you onto the search page, which is the opposite of what somebody
+     standing in an aisle wants. Attached to a host rather than one element, so the project
+     panel and the search page share it and cannot drift.
 
-        if (e.target.closest('[data-src-check]')){
-          var id = row.getAttribute('data-src-id');
-          var nowPurchased = !row.classList.contains('purchased');
-          // The tick lands immediately and the write follows. A row saved before item ids
-          // existed has no id, so it ticks for this view and cannot be remembered — which
-          // is still better than a dead circle.
-          row.classList.toggle('purchased', nowPurchased);
-          row.querySelector('[data-src-check]').textContent = nowPurchased ? '\u2713' : '';
+     THE TICK REPORTS ITS OWN WRITE. This used to be
+         try { await sb...update(...) } catch(_){ }
+     which is wrong twice: supabase-js RETURNS an error, it does not throw, so the catch
+     never ran — and even if it had, it discarded the message. A failed write left a
+     checkmark on screen that vanished on the next reload, with nothing said. Same shape
+     as the blank panel: a failure that renders as a success. */
+  function wireItemRows(host){
+    if (!host) return;
+    host.addEventListener('click', async function(e){
+      var row = e.target.closest('[data-search]');
+      if (!row) return;
+
+      if (e.target.closest('[data-src-check]')){
+        var id = row.getAttribute('data-src-id');
+        var nowPurchased = !row.classList.contains('purchased');
+        var mark = row.querySelector('[data-src-check]');
+
+        var paint = function(on){
+          row.classList.toggle('purchased', on);
+          mark.textContent = on ? '\u2713' : '';
           updateItemProgress(host);
-          if (id){
-            try {
-              await sb.from('buildr_project_item_list_items')
-                .update({ is_purchased: nowPurchased }).eq('id', id);
-            } catch(_){ /* the tick stays; it reconciles on the next load */ }
-          }
+        };
+
+        // Tick immediately so the tap feels instant, then confirm against the write.
+        paint(nowPurchased);
+
+        // A row saved before item ids existed has no id, so it cannot be remembered.
+        // Say so rather than leaving a tick that will quietly disappear.
+        if (!id){
+          var noteA = host.querySelector('.src-progress');
+          if (noteA) noteA.children[1].textContent = 'This list is too old to remember ticks';
           return;
         }
 
-        showPage('search');
-        setTimeout(function(){ runSearch(row.getAttribute('data-search')); }, 120);
-      });
-    }
+        var r = await sb.from('buildr_project_item_list_items')
+          .update({ is_purchased: nowPurchased }).eq('id', id)
+          .then(function(x){ return x; }, function(err){ return { error: err }; });
+
+        if (r && r.error){
+          console.warn('tick write failed:', r.error);
+          paint(!nowPurchased);            // put it back; the database did not take it
+          var note = host.querySelector('.src-progress');
+          if (note) note.children[1].textContent =
+            'Not saved — ' + ((r.error.message || '').slice(0, 80) || 'unknown error');
+        }
+        return;
+      }
+
+      showPage('search');
+      setTimeout(function(){ runSearch(row.getAttribute('data-search')); }, 120);
+    });
+  }
 
   async function renderMainItemList(){
       var box = $('sList');
