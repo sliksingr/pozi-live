@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v100</span>
+    <span class="site-ver" id="siteVer">v101</span>
   </div>
 
   <div class="nav-links">
@@ -5069,11 +5069,23 @@ html[data-theme="light"] .logo-l{display:initial}
         if (li.error || !li.data){
           console.warn('save item list failed:', li.error);
         } else {
+          /* list_id IS THE REQUIRED COLUMN, NOT item_list_id.
+             The table has both: list_id is NOT NULL with no default, item_list_id is
+             nullable. This insert supplied only item_list_id, so list_id came through
+             null and Postgres rejected EVERY row. Not one item row has ever been written
+             on either surface — which is why the checklist rendered perfectly from
+             raw_text and remembered nothing. Both are set here: list_id satisfies the
+             constraint, item_list_id is what the reads filter on. */
           var ii = await sb.from('buildr_project_item_list_items').insert(items.map(function(it, i){
-            return { item_list_id: li.data.id, project_id: activeProject,
+            return { list_id: li.data.id, item_list_id: li.data.id, project_id: activeProject,
                      item_name: it, position: i + 1, user_id: currentUser.id };
           }));
-          if (ii.error) console.warn('save item list items failed:', ii.error);
+          // Loud, not a console.warn nobody reads — this failed silently for months.
+          if (ii.error){
+            console.warn('save item list items failed:', ii.error);
+            setStatus('List saved, but the items could not be stored — ' +
+                      (ii.error.message || 'unknown error'), 'err');
+          }
         }
       }
 
