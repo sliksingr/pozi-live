@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v95</span>
+    <span class="site-ver" id="siteVer">v96</span>
   </div>
 
   <div class="nav-links">
@@ -3918,6 +3918,72 @@ html[data-theme="light"] .logo-l{display:initial}
     el.textContent = n ? (n + ' ' + (n === 1 ? one : many)) : '';
   }
 
+  /* ITEM LIST LOADS ON ITS OWN.
+     This used to live inside openProject's single big try, AFTER the project meta read,
+     the conversation, loadDiagramsWeb, the notes render and wireDiagramCards. Any throw
+     anywhere in that chain jumped to a catch that writes "Could not load this project"
+     into the CHAT area — leaving projItems as the empty string it was cleared to at the
+     top of openProject. The panel then showed nothing at all: not the list, not even
+     "No item list yet.", and no visible error, because the message went somewhere the
+     Item List panel does not display.
+
+     Nothing about reading an item list depends on diagrams or notes, so it no longer
+     shares their fate. Its own failure now says so in the panel where you can see it. */
+  async function renderProjectItems(id){
+    if (!$('projItems')) return;
+    if (!sb || !currentUser || !id){
+      setProjTool('ptList', 0, 'item', 'items');
+      $('projItems').textContent = 'No item list yet.';
+      return;
+    }
+    try {
+        var lists = await sb.from('buildr_project_item_lists')
+          .select('id,raw_text').eq('project_id', id)
+          .order('created_at', { ascending:false }).limit(5);
+      var listRows = (lists && lists.data) || [];
+      var listIds = listRows.map(function(x){ return x.id; });
+      if (listIds.length){
+        /* COLUMN NAMES COME FROM WHAT THE WRITERS WRITE.
+           This asked for name, title and query. The column is item_name — both surfaces
+           insert { item_list_id, project_id, item_name, position, user_id } and neither
+           has ever written any of the three this was selecting. PostgREST answers a
+           missing column with an error rather than an exception, so data came back null,
+           the list rendered empty, and the panel said "No item list yet." while the app
+           showed fourteen items for the same project. Same mistake as reading
+           buildr_project_notes.notes when the column is body. */
+        var items = await sb.from('buildr_project_item_list_items')
+          .select('id,item_name,position,is_purchased').in('item_list_id', listIds)
+          .order('position', { ascending:true }).limit(60);
+        if (items && items.error) console.warn('item list read failed:', items.error);
+        var irows = (items && items.data) || [];
+        /* A list saved before item rows existed carries its contents in raw_text, one per
+           line. The app already falls back to that; the website did not, so those lists
+           showed as empty here and populated there. */
+        /* A list saved before item rows existed has no id to tick against, so those rows
+           come through with id null and render unticked. The app does the same — the
+           alternative is hiding the list, and a list you cannot tick still beats none. */
+        var rows = irows.length
+          ? irows.map(function(it){
+              return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
+            })
+          : String((listRows[0] && listRows[0].raw_text) || '')
+              .split('\n').map(function(x){ return x.trim(); }).filter(Boolean)
+              .map(function(name){ return { id:'', name:name, purchased:false }; });
+        setProjTool('ptList', rows.length, 'item', 'items');
+        $('projItems').innerHTML = rows.length
+          ? itemListMarkup(rows)
+          : 'No item list yet.';
+      } else {
+        setProjTool('ptList', 0, 'item', 'items');
+        $('projItems').textContent = 'No item list yet.';
+      }
+    } catch(e){
+      console.warn('item list load failed:', e);
+      setProjTool('ptList', 0, 'item', 'items');
+      $('projItems').textContent = 'Could not load the item list. Pull down to refresh.';
+    }
+  }
+
   async function renderProjectPhotos(){
     var box = $('projPhotos');
     if (!box || !sb || !currentUser || !activeProject) return;
@@ -4263,6 +4329,7 @@ html[data-theme="light"] .logo-l{display:initial}
     if ($('projNew')) $('projNew').style.display = 'none';
     if ($('photoStatus')){ $('photoStatus').textContent = ''; $('photoStatus').className = 'chat-status'; }
     renderProjectPhotos();
+    renderProjectItems(id);
     $('projChat').innerHTML = '<div class="msg bot thinking">Loading…</div>';
     $('projNotes').textContent = '';
     $('projItems').textContent = '';
@@ -4307,46 +4374,6 @@ html[data-theme="light"] .logo-l{display:initial}
         : '<div class="note-block">No Build Notes yet. Ask Foreman to build the plan and they will appear here.</div>');
       wireDiagramCards();
 
-      var lists = await sb.from('buildr_project_item_lists')
-        .select('id,raw_text').eq('project_id', id)
-        .order('created_at', { ascending:false }).limit(5);
-      var listRows = (lists && lists.data) || [];
-      var listIds = listRows.map(function(x){ return x.id; });
-      if (listIds.length){
-        /* COLUMN NAMES COME FROM WHAT THE WRITERS WRITE.
-           This asked for name, title and query. The column is item_name — both surfaces
-           insert { item_list_id, project_id, item_name, position, user_id } and neither
-           has ever written any of the three this was selecting. PostgREST answers a
-           missing column with an error rather than an exception, so data came back null,
-           the list rendered empty, and the panel said "No item list yet." while the app
-           showed fourteen items for the same project. Same mistake as reading
-           buildr_project_notes.notes when the column is body. */
-        var items = await sb.from('buildr_project_item_list_items')
-          .select('id,item_name,position,is_purchased').in('item_list_id', listIds)
-          .order('position', { ascending:true }).limit(60);
-        if (items && items.error) console.warn('item list read failed:', items.error);
-        var irows = (items && items.data) || [];
-        /* A list saved before item rows existed carries its contents in raw_text, one per
-           line. The app already falls back to that; the website did not, so those lists
-           showed as empty here and populated there. */
-        /* A list saved before item rows existed has no id to tick against, so those rows
-           come through with id null and render unticked. The app does the same — the
-           alternative is hiding the list, and a list you cannot tick still beats none. */
-        var rows = irows.length
-          ? irows.map(function(it){
-              return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
-            })
-          : String((listRows[0] && listRows[0].raw_text) || '')
-              .split('\n').map(function(x){ return x.trim(); }).filter(Boolean)
-              .map(function(name){ return { id:'', name:name, purchased:false }; });
-        setProjTool('ptList', rows.length, 'item', 'items');
-        $('projItems').innerHTML = rows.length
-          ? itemListMarkup(rows)
-          : 'No item list yet.';
-      } else {
-        setProjTool('ptList', 0, 'item', 'items');
-        $('projItems').textContent = 'No item list yet.';
-      }
     } catch(e){
       $('projChat').innerHTML = '<div class="msg bot">Could not load this project.</div>';
     }
