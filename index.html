@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v98</span>
+    <span class="site-ver" id="siteVer">v99</span>
   </div>
 
   <div class="nav-links">
@@ -3949,322 +3949,443 @@ html[data-theme="light"] .logo-l{display:initial}
 
      So: v91's query shape exactly, with select('*') instead of a column list. The sort
      stays in the database where v91 had it. Every failure now names itself. */
-  async function renderProjectItems(id){
-    var box = $('projItems');
-    if (!box) return;
+  /* THESE FOUR LIVE AT THE TOP LEVEL OF THE IIFE, NOT INSIDE THE WIRING FUNCTION.
+     Porting the checklist across, I declared them inside the big anonymous init
+     function that wires up the page. Everything at the top level — openProject,
+     renderProjectItems, showPage — is a sibling of that function, not inside it, so
+     none of them could see these. openProject threw "Can't find variable:
+     itemListMarkup", hit its catch, wrote "Could not load this project" into the CHAT
+     pane and left the Item List panel blank. That is the whole of what went wrong;
+     the column names were never the fault. Hoisting does not cross a function
+     boundary, and the indentation made all of this look like one flat scope. */
 
-    var show = function(n, html, isText){
-      setProjTool('ptList', n, 'item', 'items');
-      if (isText) box.textContent = html; else box.innerHTML = html;
-    };
-    if (!sb || !currentUser || !id){ show(0, 'No item list yet.', true); return; }
 
-    try {
-      // Step 1 — v91's read, with select('*') in place of the named columns.
-      var lists = await sb.from('buildr_project_item_lists')
-        .select('*').eq('project_id', id)
-        .order('created_at', { ascending:false }).limit(5);
-      if (lists && lists.error){
-        console.warn('item lists read failed:', lists.error);
-        show(0, 'Could not read the item list — ' + (lists.error.message || 'unknown'), true);
-        return;
-      }
-      var listIds = ((lists && lists.data) || []).map(function(x){ return x.id; });
-      if (!listIds.length){ show(0, 'No item list yet.', true); return; }
 
-      /* Step 2 — the rows. The ORDER BY is v91's and is proven; only the select changed.
-         Keeping it in the database matters for .limit(60): without it you get an
-         arbitrary sixty rows and then sort them, which is not the first sixty. */
-      var items = await sb.from('buildr_project_item_list_items')
-        .select('*').in('item_list_id', listIds)
-        .order('position', { ascending:true }).limit(60);
-      if (items && items.error){
-        console.warn('item rows read failed:', items.error);
-        show(0, 'Could not read the items — ' + (items.error.message || 'unknown'), true);
-        return;
-      }
-      var irows = ((items && items.data) || []).slice().sort(function(a, b){
-        return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
-      });
+  function wireItemRows(host){
+      if (!host) return;
+      host.addEventListener('click', async function(e){
+        var row = e.target.closest('[data-search]');
+        if (!row) return;
 
-      var rows = irows.map(function(it){
-        return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
-      }).filter(function(r){ return r.name; });
-
-      /* Step 3 — only if there are no item rows at all. A list saved before item rows
-         existed keeps its contents in raw_text, one per line. Read separately so that a
-         table without a raw_text column cannot take down the rows above. */
-      if (!rows.length){
-        var blob = await sb.from('buildr_project_item_lists')
-          .select('*').in('id', listIds).limit(5);
-        var first = (blob && blob.data && blob.data[0]) || null;
-        rows = String((first && first.raw_text) || '')
-          .split('\n').map(function(x){ return x.trim(); }).filter(Boolean)
-          .map(function(name){ return { id:'', name:name, purchased:false }; });
-      }
-
-      show(rows.length, rows.length ? itemListMarkup(rows) : 'No item list yet.', !rows.length);
-    } catch(e){
-      console.warn('item list load failed:', e);
-      show(0, 'Could not load the item list — ' + ((e && e.message) || String(e)), true);
-    }
-  }
-
-  async function renderProjectPhotos(){
-    var box = $('projPhotos');
-    if (!box || !sb || !currentUser || !activeProject) return;
-    try {
-      var r = await sb.from('buildr_project_photos')
-        .select('id,storage_path,category,created_at')
-        .eq('project_id', activeProject)
-        .order('created_at', { ascending:false });
-      var rows = (r && r.data) || [];
-      setProjTool('ptPhotos', rows.length, 'photo', 'photos');
-      if (!rows.length){
-        box.innerHTML = '<div class="empty-sm">No photos yet. Add one from this device — on a phone or iPad you can take one right here.</div>';
-        return;
-      }
-      var paths = rows.map(function(x){ return x.storage_path; }).filter(Boolean);
-      // The bucket is private, so every thumbnail needs a signed URL.
-      var signed = await sb.storage.from('project-photos').createSignedUrls(paths, 3600);
-      var urls = (signed && signed.data) || [];
-      var urlByPath = {};
-      (urls || []).forEach(function(u){ if (u && u.path && u.signedUrl) urlByPath[u.path] = u.signedUrl; });
-
-      // TWO SECTIONS, matching the app: photos you added, and photos Foreman analysed.
-      // The website used to pour both into one grid, so there was no way to tell which
-      // was which and no way to promote a scan into the set you show a client.
-      var uploads = rows.filter(function(x){ return x.category !== 'scan'; });
-      var scans   = rows.filter(function(x){ return x.category === 'scan'; });
-
-      // The lightbox pages through everything, uploads first, so indexes stay stable.
-      var ordered = uploads.concat(scans);
-      viewerPhotos = ordered.map(function(x){ return urlByPath[x.storage_path]; }).filter(Boolean);
-
-      function cell(row, idx, isScan){
-        var src = urlByPath[row.storage_path];
-        if (!src) return '';
-        return '<div class="thumb-wrap' + (isScan ? ' scan-thumb' : '') + '"' +
-               (isScan ? ' data-scan-id="' + escapeHtml(row.id) + '"' : '') + '>' +
-               '<img class="photo-thumb" src="' + escapeHtml(src) + '" alt="Project photo" ' +
-               'loading="lazy" data-photo-index="' + idx + '">' +
-               (isScan ? '<span class="scan-pick"></span>' : '') +
-               '</div>';
-      }
-
-      var html = '';
-      html += '<div class="photo-sec-head"><span>Project Photos</span></div>';
-      html += uploads.length
-        ? '<div class="photo-grid">' + uploads.map(function(x,i){ return cell(x, i, false); }).join('') + '</div>'
-        : '<div class="empty-sm">No photos added yet.</div>';
-
-      html += '<div class="photo-sec-head" style="margin-top:18px"><span>Foreman Scans</span>' +
-              (scans.length ? '<button type="button" class="btn-mini" id="scanSelectBtn">Select</button>' : '') +
-              '</div>';
-      html += '<div class="empty-sm" style="margin-bottom:8px">Photos Foreman analysed. Tap Select to move any into Project Photos.</div>';
-      html += scans.length
-        ? '<div class="photo-grid' + (scanPicking ? ' picking' : '') + '" id="scanGrid">' +
-          scans.map(function(x,i){ return cell(x, uploads.length + i, true); }).join('') + '</div>'
-        : '<div class="empty-sm">No scans yet.</div>';
-      html += '<div id="scanMoveBar" class="' + (scanPicking ? '' : 'hidden') + '" style="display:flex;gap:8px;margin-top:10px">' +
-              '<button type="button" class="btn-mini" id="scanCancelBtn" style="flex:1">Cancel</button>' +
-              '<button type="button" class="btn-mini" id="scanMoveBtn" style="flex:2">Move to Project Photos</button>' +
-              '</div>';
-
-      box.innerHTML = html;
-      wireScanPicker();
-    } catch(e){
-      box.innerHTML = '<div class="empty-sm">Could not load photos.</div>';
-    }
-  }
-
-  // Entry point from the file picker. Saving to the gallery loops one photo at a time;
-  // analysing sends the whole set in ONE call so Foreman reads them as one scene.
-  async function handlePhotoFiles(fileList){
-    var files = Array.prototype.slice.call(fileList || []).filter(function(f){
-      return f && /^image\//.test(f.type);
-    });
-    if (!files.length) return;
-
-    if (photoMode === 'analyze'){
-      var max = maxShotsForTier();
-      if (files.length > max){
-        var st = $('photoStatus');
-        if (st){
-          st.textContent = max === 1
-            ? 'Your plan analyses one photo at a time. Upgrade to Contractor to send up to three angles at once.'
-            : ('You can analyse up to ' + max + ' photos at once. Using the first ' + max + '.');
-          st.className = 'chat-status err';
-        }
-        files = files.slice(0, max);
-      }
-      await handlePhotoFile(files);
-      return;
-    }
-
-    for (var i = 0; i < files.length; i++) await handlePhotoFile([files[i]]);
-  }
-
-  async function handlePhotoFile(fileArg){
-    var files = Array.isArray(fileArg) ? fileArg : [fileArg];
-    var file = files[0];
-    if (photoBusy || !file) return;
-    var status = $('photoStatus');
-    if (!sb || !currentUser){ requireAccountForProjects(); return; }
-    if (!activeProject){ if (status){ status.textContent = 'Open a project first.'; status.className = 'chat-status err'; } return; }
-    if (!/^image\//.test(file.type)){ if (status){ status.textContent = 'That file is not an image.'; status.className = 'chat-status err'; } return; }
-
-    // Same per-project photo cap the app applies.
-    var pcap = capFor(PROJECT_PHOTO_LIMITS);
-    if (pcap > 0){
-      try {
-        var pc = await sb.from('buildr_project_photos')
-          .select('id', { count:'exact', head:true }).eq('project_id', activeProject);
-        // Count the WHOLE batch, not one photo. Checking `count >= cap` and then
-        // uploading three would sail past the limit by two every time.
-        if (typeof pc.count === 'number' && (pc.count + files.length) > pcap){
-          var room = Math.max(pcap - pc.count, 0);
-          status.textContent = room === 0
-            ? ('This project has reached the ' + pcap + '-photo limit on your plan. ' +
-               'Delete a photo or upgrade for more storage.')
-            : ('Only room for ' + room + ' more photo' + (room === 1 ? '' : 's') +
-               ' on this project. Delete some or upgrade for more storage.');
-          status.className = 'chat-status err';
+        if (e.target.closest('[data-src-check]')){
+          var id = row.getAttribute('data-src-id');
+          var nowPurchased = !row.classList.contains('purchased');
+          // The tick lands immediately and the write follows. A row saved before item ids
+          // existed has no id, so it ticks for this view and cannot be remembered — which
+          // is still better than a dead circle.
+          row.classList.toggle('purchased', nowPurchased);
+          row.querySelector('[data-src-check]').textContent = nowPurchased ? '\u2713' : '';
+          updateItemProgress(host);
+          if (id){
+            try {
+              await sb.from('buildr_project_item_list_items')
+                .update({ is_purchased: nowPurchased }).eq('id', id);
+            } catch(_){ /* the tick stays; it reconciles on the next load */ }
+          }
           return;
         }
-      } catch(e){ console.warn('photo cap check failed:', e); }
+
+        showPage('search');
+        setTimeout(function(){ runSearch(row.getAttribute('data-search')); }, 120);
+      });
     }
 
-    // Per-project ANALYSIS cap — only applies when the photo is being sent to Foreman.
-    // buildr-vision.js enforces this server-side too; checking here saves a round trip
-    // and shows the upgrade path immediately, exactly as the app does.
-    if (photoMode === 'analyze'){
-      var scap = capFor(PROJECT_SCAN_LIMITS);
-      if (scap > 0){
+  async function renderMainItemList(){
+      var box = $('sList');
+      if (!box) return;
+
+      var blank = function(){
+        box.className = 'search-note';
+        box.textContent = 'Foreman material lists and manual searches will appear here.';
+      };
+      if (!sb || !currentUser || !activeProject){ blank(); return; }
+
+      var rows = [];
+      try {
+        // select('*'), v91's ordering — see the note on renderProjectItems.
+        var lists = await sb.from('buildr_project_item_lists')
+          .select('*').eq('project_id', activeProject)
+          .order('created_at', { ascending:false }).limit(1);
+        var latest = lists && lists.data && lists.data[0];
+        if (!latest){ blank(); return; }
+
+        var items = await sb.from('buildr_project_item_list_items')
+          .select('*').eq('item_list_id', latest.id)
+          .order('position', { ascending:true }).limit(60);
+        var irows = ((items && items.data) || []).slice().sort(function(a, b){
+          return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
+        });
+        rows = irows.length
+          ? irows.map(function(it){
+              return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
+            })
+          : String(latest.raw_text || '').split('\n')
+              .map(function(x){ return x.trim(); }).filter(Boolean)
+              .map(function(name){ return { id:'', name:name, purchased:false }; });
+      } catch(e){ blank(); return; }
+
+      if (!rows.length){ blank(); return; }
+
+      var name = (await fetchProjectName(activeProject)) || 'Project';
+      var done = rows.filter(function(r){ return r.purchased; }).length;
+      box.className = 'main-list';
+      box.innerHTML =
+        '<button type="button" id="mainListToggle" class="main-list-head" aria-expanded="' + mainListOpen + '">' +
+          '<span>' + escapeHtml(name) + ' \u00b7 POZi List</span>' +
+          '<span class="main-list-meta">' + done + ' of ' + rows.length +
+            '<span class="chev">' + (mainListOpen ? '\u25B4' : '\u25BE') + '</span></span>' +
+        '</button>' +
+        '<div id="mainListBody" class="' + (mainListOpen ? '' : 'hidden') + '">' + itemListMarkup(rows) + '</div>';
+
+      $('mainListToggle').onclick = function(){
+        mainListOpen = !mainListOpen;
+        $('mainListBody').classList.toggle('hidden', !mainListOpen);
+        this.setAttribute('aria-expanded', String(mainListOpen));
+        this.querySelector('.chev').textContent = mainListOpen ? '\u25B4' : '\u25BE';
+      };
+    }
+
+  function updateItemProgress(host){
+      host = host || $('projItems'); if (!host) return;
+      var prog = host.querySelector('.src-progress'); if (!prog) return;
+      var all = host.querySelectorAll('.src-row');
+      var done = host.querySelectorAll('.src-row.purchased').length;
+      prog.children[0].textContent = done + ' of ' + all.length + ' checked';
+      prog.children[1].textContent = (done === all.length && all.length)
+        ? 'List complete \u2713' : 'Tap an item to source it';
+    }
+
+  function itemListMarkup(rows){
+      var done = rows.filter(function(r){ return r.purchased; }).length;
+      return '<div class="src-progress"><span>' + done + ' of ' + rows.length + ' checked</span>' +
+        '<span>' + (done === rows.length && rows.length ? 'List complete \u2713' : 'Tap an item to source it') + '</span></div>' +
+        rows.map(function(r){
+          return '<button class="src-row' + (r.purchased ? ' purchased' : '') + '" type="button"' +
+            ' data-search="' + escapeHtml(r.name) + '"' +
+            ' data-src-id="' + escapeHtml(r.id) + '">' +
+            '<span class="src-check" data-src-check>' + (r.purchased ? '\u2713' : '') + '</span>' +
+            '<span class="src-label">' + escapeHtml(r.name) + '</span>' +
+            '<span class="src-go">Source \u2192</span>' +
+          '</button>';
+        }).join('');
+    }
+
+    async function renderProjectItems(id){
+      var box = $('projItems');
+      if (!box) return;
+
+      var show = function(n, html, isText){
+        setProjTool('ptList', n, 'item', 'items');
+        if (isText) box.textContent = html; else box.innerHTML = html;
+      };
+      if (!sb || !currentUser || !id){ show(0, 'No item list yet.', true); return; }
+
+      try {
+        // Step 1 — v91's read, with select('*') in place of the named columns.
+        var lists = await sb.from('buildr_project_item_lists')
+          .select('*').eq('project_id', id)
+          .order('created_at', { ascending:false }).limit(5);
+        if (lists && lists.error){
+          console.warn('item lists read failed:', lists.error);
+          show(0, 'Could not read the item list — ' + (lists.error.message || 'unknown'), true);
+          return;
+        }
+        var listIds = ((lists && lists.data) || []).map(function(x){ return x.id; });
+        if (!listIds.length){ show(0, 'No item list yet.', true); return; }
+
+        /* Step 2 — the rows. The ORDER BY is v91's and is proven; only the select changed.
+           Keeping it in the database matters for .limit(60): without it you get an
+           arbitrary sixty rows and then sort them, which is not the first sixty. */
+        var items = await sb.from('buildr_project_item_list_items')
+          .select('*').in('item_list_id', listIds)
+          .order('position', { ascending:true }).limit(60);
+        if (items && items.error){
+          console.warn('item rows read failed:', items.error);
+          show(0, 'Could not read the items — ' + (items.error.message || 'unknown'), true);
+          return;
+        }
+        var irows = ((items && items.data) || []).slice().sort(function(a, b){
+          return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
+        });
+
+        var rows = irows.map(function(it){
+          return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
+        }).filter(function(r){ return r.name; });
+
+        /* Step 3 — only if there are no item rows at all. A list saved before item rows
+           existed keeps its contents in raw_text, one per line. Read separately so that a
+           table without a raw_text column cannot take down the rows above. */
+        if (!rows.length){
+          var blob = await sb.from('buildr_project_item_lists')
+            .select('*').in('id', listIds).limit(5);
+          var first = (blob && blob.data && blob.data[0]) || null;
+          rows = String((first && first.raw_text) || '')
+            .split('\n').map(function(x){ return x.trim(); }).filter(Boolean)
+            .map(function(name){ return { id:'', name:name, purchased:false }; });
+        }
+
+        show(rows.length, rows.length ? itemListMarkup(rows) : 'No item list yet.', !rows.length);
+      } catch(e){
+        console.warn('item list load failed:', e);
+        show(0, 'Could not load the item list — ' + ((e && e.message) || String(e)), true);
+      }
+    }
+
+    async function renderProjectPhotos(){
+      var box = $('projPhotos');
+      if (!box || !sb || !currentUser || !activeProject) return;
+      try {
+        var r = await sb.from('buildr_project_photos')
+          .select('id,storage_path,category,created_at')
+          .eq('project_id', activeProject)
+          .order('created_at', { ascending:false });
+        var rows = (r && r.data) || [];
+        setProjTool('ptPhotos', rows.length, 'photo', 'photos');
+        if (!rows.length){
+          box.innerHTML = '<div class="empty-sm">No photos yet. Add one from this device — on a phone or iPad you can take one right here.</div>';
+          return;
+        }
+        var paths = rows.map(function(x){ return x.storage_path; }).filter(Boolean);
+        // The bucket is private, so every thumbnail needs a signed URL.
+        var signed = await sb.storage.from('project-photos').createSignedUrls(paths, 3600);
+        var urls = (signed && signed.data) || [];
+        var urlByPath = {};
+        (urls || []).forEach(function(u){ if (u && u.path && u.signedUrl) urlByPath[u.path] = u.signedUrl; });
+
+        // TWO SECTIONS, matching the app: photos you added, and photos Foreman analysed.
+        // The website used to pour both into one grid, so there was no way to tell which
+        // was which and no way to promote a scan into the set you show a client.
+        var uploads = rows.filter(function(x){ return x.category !== 'scan'; });
+        var scans   = rows.filter(function(x){ return x.category === 'scan'; });
+
+        // The lightbox pages through everything, uploads first, so indexes stay stable.
+        var ordered = uploads.concat(scans);
+        viewerPhotos = ordered.map(function(x){ return urlByPath[x.storage_path]; }).filter(Boolean);
+
+        function cell(row, idx, isScan){
+          var src = urlByPath[row.storage_path];
+          if (!src) return '';
+          return '<div class="thumb-wrap' + (isScan ? ' scan-thumb' : '') + '"' +
+                 (isScan ? ' data-scan-id="' + escapeHtml(row.id) + '"' : '') + '>' +
+                 '<img class="photo-thumb" src="' + escapeHtml(src) + '" alt="Project photo" ' +
+                 'loading="lazy" data-photo-index="' + idx + '">' +
+                 (isScan ? '<span class="scan-pick"></span>' : '') +
+                 '</div>';
+        }
+
+        var html = '';
+        html += '<div class="photo-sec-head"><span>Project Photos</span></div>';
+        html += uploads.length
+          ? '<div class="photo-grid">' + uploads.map(function(x,i){ return cell(x, i, false); }).join('') + '</div>'
+          : '<div class="empty-sm">No photos added yet.</div>';
+
+        html += '<div class="photo-sec-head" style="margin-top:18px"><span>Foreman Scans</span>' +
+                (scans.length ? '<button type="button" class="btn-mini" id="scanSelectBtn">Select</button>' : '') +
+                '</div>';
+        html += '<div class="empty-sm" style="margin-bottom:8px">Photos Foreman analysed. Tap Select to move any into Project Photos.</div>';
+        html += scans.length
+          ? '<div class="photo-grid' + (scanPicking ? ' picking' : '') + '" id="scanGrid">' +
+            scans.map(function(x,i){ return cell(x, uploads.length + i, true); }).join('') + '</div>'
+          : '<div class="empty-sm">No scans yet.</div>';
+        html += '<div id="scanMoveBar" class="' + (scanPicking ? '' : 'hidden') + '" style="display:flex;gap:8px;margin-top:10px">' +
+                '<button type="button" class="btn-mini" id="scanCancelBtn" style="flex:1">Cancel</button>' +
+                '<button type="button" class="btn-mini" id="scanMoveBtn" style="flex:2">Move to Project Photos</button>' +
+                '</div>';
+
+        box.innerHTML = html;
+        wireScanPicker();
+      } catch(e){
+        box.innerHTML = '<div class="empty-sm">Could not load photos.</div>';
+      }
+    }
+
+    // Entry point from the file picker. Saving to the gallery loops one photo at a time;
+    // analysing sends the whole set in ONE call so Foreman reads them as one scene.
+    async function handlePhotoFiles(fileList){
+      var files = Array.prototype.slice.call(fileList || []).filter(function(f){
+        return f && /^image\//.test(f.type);
+      });
+      if (!files.length) return;
+
+      if (photoMode === 'analyze'){
+        var max = maxShotsForTier();
+        if (files.length > max){
+          var st = $('photoStatus');
+          if (st){
+            st.textContent = max === 1
+              ? 'Your plan analyses one photo at a time. Upgrade to Contractor to send up to three angles at once.'
+              : ('You can analyse up to ' + max + ' photos at once. Using the first ' + max + '.');
+            st.className = 'chat-status err';
+          }
+          files = files.slice(0, max);
+        }
+        await handlePhotoFile(files);
+        return;
+      }
+
+      for (var i = 0; i < files.length; i++) await handlePhotoFile([files[i]]);
+    }
+
+    async function handlePhotoFile(fileArg){
+      var files = Array.isArray(fileArg) ? fileArg : [fileArg];
+      var file = files[0];
+      if (photoBusy || !file) return;
+      var status = $('photoStatus');
+      if (!sb || !currentUser){ requireAccountForProjects(); return; }
+      if (!activeProject){ if (status){ status.textContent = 'Open a project first.'; status.className = 'chat-status err'; } return; }
+      if (!/^image\//.test(file.type)){ if (status){ status.textContent = 'That file is not an image.'; status.className = 'chat-status err'; } return; }
+
+      // Same per-project photo cap the app applies.
+      var pcap = capFor(PROJECT_PHOTO_LIMITS);
+      if (pcap > 0){
         try {
-          var sc = await sb.from('buildr_project_photos')
-            .select('id', { count:'exact', head:true })
-            .eq('project_id', activeProject).eq('category', 'scan');
-          if (typeof sc.count === 'number' && sc.count >= scap){
-            status.textContent = 'You have used all ' + scap + ' photo analyses for this project. ' +
-              'Upgrade for more scans per project, or start a new project.';
+          var pc = await sb.from('buildr_project_photos')
+            .select('id', { count:'exact', head:true }).eq('project_id', activeProject);
+          // Count the WHOLE batch, not one photo. Checking `count >= cap` and then
+          // uploading three would sail past the limit by two every time.
+          if (typeof pc.count === 'number' && (pc.count + files.length) > pcap){
+            var room = Math.max(pcap - pc.count, 0);
+            status.textContent = room === 0
+              ? ('This project has reached the ' + pcap + '-photo limit on your plan. ' +
+                 'Delete a photo or upgrade for more storage.')
+              : ('Only room for ' + room + ' more photo' + (room === 1 ? '' : 's') +
+                 ' on this project. Delete some or upgrade for more storage.');
             status.className = 'chat-status err';
             return;
           }
-        } catch(e){ /* fail open — the server still enforces the cap */ }
+        } catch(e){ console.warn('photo cap check failed:', e); }
       }
-    }
 
-    photoBusy = true;
-    status.className = 'chat-status';
-    status.textContent = 'Preparing the photo…';
+      // Per-project ANALYSIS cap — only applies when the photo is being sent to Foreman.
+      // buildr-vision.js enforces this server-side too; checking here saves a round trip
+      // and shows the upgrade path immediately, exactly as the app does.
+      if (photoMode === 'analyze'){
+        var scap = capFor(PROJECT_SCAN_LIMITS);
+        if (scap > 0){
+          try {
+            var sc = await sb.from('buildr_project_photos')
+              .select('id', { count:'exact', head:true })
+              .eq('project_id', activeProject).eq('category', 'scan');
+            if (typeof sc.count === 'number' && sc.count >= scap){
+              status.textContent = 'You have used all ' + scap + ' photo analyses for this project. ' +
+                'Upgrade for more scans per project, or start a new project.';
+              status.className = 'chat-status err';
+              return;
+            }
+          } catch(e){ /* fail open — the server still enforces the cap */ }
+        }
+      }
 
-    // Flush the conversation FIRST. Analyzing writes its own rows and then re-opens the
-    // project, and anything still only in memory at that point would either be destroyed or
-    // land out of order behind the photo. Saving up front keeps the transcript sequential.
-    if (homeProjectId === activeProject && history.length > homeSavedCount){
-      // Not fatal here — loadProjectConversationWeb() refuses to shrink a live conversation,
-      // so memory survives a failed flush. Logged rather than silent all the same.
+      photoBusy = true;
+      status.className = 'chat-status';
+      status.textContent = 'Preparing the photo…';
+
+      // Flush the conversation FIRST. Analyzing writes its own rows and then re-opens the
+      // project, and anything still only in memory at that point would either be destroyed or
+      // land out of order behind the photo. Saving up front keeps the transcript sequential.
+      if (homeProjectId === activeProject && history.length > homeSavedCount){
+        // Not fatal here — loadProjectConversationWeb() refuses to shrink a live conversation,
+        // so memory survives a failed flush. Logged rather than silent all the same.
+        try {
+          var okFlush = await saveHomeConversation();
+          if (!okFlush) console.warn('pre-photo flush failed:', lastSaveError);
+        } catch(e){ console.warn('pre-photo flush threw:', e); }
+      }
+
       try {
-        var okFlush = await saveHomeConversation();
-        if (!okFlush) console.warn('pre-photo flush failed:', lastSaveError);
-      } catch(e){ console.warn('pre-photo flush threw:', e); }
-    }
+        // Every photo in the set gets compressed and stored. Storing first means a failed
+        // analysis never loses the photos — they are already in the project.
+        status.textContent = files.length > 1 ? ('Uploading ' + files.length + ' photos\u2026') : 'Uploading\u2026';
+        var compacts = [];
+        var rows = [];
+        for (var fi = 0; fi < files.length; fi++){
+          var rawF = await readFileAsDataUrl(files[fi]);
+          var compactF = await resizeImageDataUrl(rawF, 1600, 0.7);
+          compacts.push(compactF);
+          var blobF = dataUrlToBlob(compactF);
+          var pathF = currentUser.id + '/' + activeProject + '/web_' + Date.now() + '_' +
+                      Math.random().toString(36).slice(2,8) + '.jpg';
+          var upF = await sb.storage.from('project-photos').upload(pathF, blobF, { contentType:'image/jpeg', upsert:false });
+          if (upF.error) throw new Error('Upload failed. ' + upF.error.message);
+          rows.push(pathF);
+        }
+        var compact = compacts[0];
 
-    try {
-      // Every photo in the set gets compressed and stored. Storing first means a failed
-      // analysis never loses the photos — they are already in the project.
-      status.textContent = files.length > 1 ? ('Uploading ' + files.length + ' photos\u2026') : 'Uploading\u2026';
-      var compacts = [];
-      var rows = [];
-      for (var fi = 0; fi < files.length; fi++){
-        var rawF = await readFileAsDataUrl(files[fi]);
-        var compactF = await resizeImageDataUrl(rawF, 1600, 0.7);
-        compacts.push(compactF);
-        var blobF = dataUrlToBlob(compactF);
-        var pathF = currentUser.id + '/' + activeProject + '/web_' + Date.now() + '_' +
-                    Math.random().toString(36).slice(2,8) + '.jpg';
-        var upF = await sb.storage.from('project-photos').upload(pathF, blobF, { contentType:'image/jpeg', upsert:false });
-        if (upF.error) throw new Error('Upload failed. ' + upF.error.message);
-        rows.push(pathF);
-      }
-      var compact = compacts[0];
+        // CATEGORY MUST MATCH THE APP'S VOCABULARY: "upload" for a photo added to the
+        // gallery, "scan" for one sent to Foreman. The website wrote "during", a value the
+        // app never writes and never reads — so website photos fell outside the app's
+        // saved/analyzed split, and every website scan was invisible to the scan cap.
+        var category = (photoMode === 'analyze') ? 'scan' : 'upload';
+        var row = await sb.from('buildr_project_photos').insert(rows.map(function(pth){
+          return { project_id: activeProject, user_id: currentUser.id, category: category, storage_path: pth };
+        }));
+        if (row.error) console.warn('photo row insert failed:', row.error);
 
-      // CATEGORY MUST MATCH THE APP'S VOCABULARY: "upload" for a photo added to the
-      // gallery, "scan" for one sent to Foreman. The website wrote "during", a value the
-      // app never writes and never reads — so website photos fell outside the app's
-      // saved/analyzed split, and every website scan was invisible to the scan cap.
-      var category = (photoMode === 'analyze') ? 'scan' : 'upload';
-      var row = await sb.from('buildr_project_photos').insert(rows.map(function(pth){
-        return { project_id: activeProject, user_id: currentUser.id, category: category, storage_path: pth };
-      }));
-      if (row.error) console.warn('photo row insert failed:', row.error);
+        await renderProjectPhotos();
 
-      await renderProjectPhotos();
+        if (photoMode !== 'analyze'){
+          status.textContent = 'Photo added to this project.';
+          status.className = 'chat-status ok';
+          return;
+        }
 
-      if (photoMode !== 'analyze'){
-        status.textContent = 'Photo added to this project.';
+        status.textContent = 'Foreman is looking at it…';
+        var parts = dataUrlParts(compact);
+        var sess = await sb.auth.getSession();
+        var token = sess && sess.data && sess.data.session ? sess.data.session.access_token : '';
+
+        var res = await fetch(VISION_ENDPOINT, {
+          method:'POST',
+          headers: token
+            ? { 'Content-Type':'application/json', Authorization:'Bearer ' + token }
+            : { 'Content-Type':'application/json' },
+          // Field names mirror the app's call exactly — buildr-vision accepts both spellings.
+          body: JSON.stringify({
+            prompt: buildVisionContext() +
+              (compacts.length > 1
+                ? ('Look at these ' + compacts.length + ' photos of the same project area and tell me ' +
+                   'what matters for this project. Read them together as one scene.')
+                : 'Look at this photo and tell me what you see that matters for this project.'),
+            project_title: (projectNameById(activeProject) || ''),
+            // Multi-image field. The single-image fields stay for compatibility with a
+            // deployed function that has not been updated yet.
+            images: compacts.map(function(c){
+              var pp = dataUrlParts(c);
+              return { data: pp.data, media_type: pp.mediaType };
+            }),
+            image_data: parts.data, imageData: parts.data,
+            image_media_type: parts.mediaType, media_type: parts.mediaType,
+            image_name: 'project-photo.jpg',
+            project_id: activeProject,
+            session_id: 'proj_' + activeProject
+          })
+        });
+        var out = await res.json().catch(function(){ return null; });
+        if (!res.ok || !out) throw new Error((out && out.error) || 'Foreman could not read that photo.');
+
+        var reply = out.reply || out.text || out.analysis || '';
+        if (!reply) throw new Error('Foreman returned nothing for that photo.');
+
+        // The analysis belongs in the project conversation, so the plan can use it later.
+        var pins = await sb.from('buildr_project_messages').insert([
+          { project_id: activeProject, user_id: currentUser.id, role:'user', content:'[Photo uploaded]' },
+          { project_id: activeProject, user_id: currentUser.id, role:'assistant', content: reply }
+        ]);
+        if (pins.error) console.warn('photo turn save failed:', pins.error);
+        // These rows went straight to the database, so mirror them into the one in-memory
+        // conversation as already-saved. Otherwise the next prompt is built without the photo
+        // analysis in context, and the count of saved turns is short by two.
+        else if (homeProjectId === activeProject){
+          history.push({ role:'user', text:'[Photo uploaded]' });
+          history.push({ role:'assistant', text: reply });
+          homeSavedCount = history.length;
+        }
+        await sb.from('buildr_projects').update({ updated_at: new Date().toISOString() }).eq('id', activeProject);
+
+        status.textContent = 'Foreman analyzed the photo — see the conversation.';
         status.className = 'chat-status ok';
-        return;
-      }
-
-      status.textContent = 'Foreman is looking at it…';
-      var parts = dataUrlParts(compact);
-      var sess = await sb.auth.getSession();
-      var token = sess && sess.data && sess.data.session ? sess.data.session.access_token : '';
-
-      var res = await fetch(VISION_ENDPOINT, {
-        method:'POST',
-        headers: token
-          ? { 'Content-Type':'application/json', Authorization:'Bearer ' + token }
-          : { 'Content-Type':'application/json' },
-        // Field names mirror the app's call exactly — buildr-vision accepts both spellings.
-        body: JSON.stringify({
-          prompt: buildVisionContext() +
-            (compacts.length > 1
-              ? ('Look at these ' + compacts.length + ' photos of the same project area and tell me ' +
-                 'what matters for this project. Read them together as one scene.')
-              : 'Look at this photo and tell me what you see that matters for this project.'),
-          project_title: (projectNameById(activeProject) || ''),
-          // Multi-image field. The single-image fields stay for compatibility with a
-          // deployed function that has not been updated yet.
-          images: compacts.map(function(c){
-            var pp = dataUrlParts(c);
-            return { data: pp.data, media_type: pp.mediaType };
-          }),
-          image_data: parts.data, imageData: parts.data,
-          image_media_type: parts.mediaType, media_type: parts.mediaType,
-          image_name: 'project-photo.jpg',
-          project_id: activeProject,
-          session_id: 'proj_' + activeProject
-        })
-      });
-      var out = await res.json().catch(function(){ return null; });
-      if (!res.ok || !out) throw new Error((out && out.error) || 'Foreman could not read that photo.');
-
-      var reply = out.reply || out.text || out.analysis || '';
-      if (!reply) throw new Error('Foreman returned nothing for that photo.');
-
-      // The analysis belongs in the project conversation, so the plan can use it later.
-      var pins = await sb.from('buildr_project_messages').insert([
-        { project_id: activeProject, user_id: currentUser.id, role:'user', content:'[Photo uploaded]' },
-        { project_id: activeProject, user_id: currentUser.id, role:'assistant', content: reply }
-      ]);
-      if (pins.error) console.warn('photo turn save failed:', pins.error);
-      // These rows went straight to the database, so mirror them into the one in-memory
-      // conversation as already-saved. Otherwise the next prompt is built without the photo
-      // analysis in context, and the count of saved turns is short by two.
-      else if (homeProjectId === activeProject){
-        history.push({ role:'user', text:'[Photo uploaded]' });
-        history.push({ role:'assistant', text: reply });
-        homeSavedCount = history.length;
-      }
-      await sb.from('buildr_projects').update({ updated_at: new Date().toISOString() }).eq('id', activeProject);
-
-      status.textContent = 'Foreman analyzed the photo — see the conversation.';
-      status.className = 'chat-status ok';
-      await openProject(activeProject);
-    } catch(err){
+        await openProject(activeProject);
+      } catch(err){
       status.textContent = err.message || 'Something went wrong with that photo.';
       status.className = 'chat-status err';
     } finally {
@@ -7809,41 +7930,7 @@ html[data-theme="light"] .logo-l{display:initial}
   /* Byte-for-byte the same shape the app renders, so a person moving between the two
      sees one product. `data-search` is kept on the row because the website already has a
      delegated handler that turns it into a search — reusing that is the whole point. */
-  /* Tapping a row sources it; tapping the circle ticks it off. The circle is checked
-     FIRST and returns, because it sits INSIDE the row — without that, ticking something
-     off would also throw you onto the search page, which is the opposite of what somebody
-     standing in an aisle wants. Same split as the app.
-
-     Attached to a host rather than to one element, so the project panel and the search
-     page share it and cannot drift. */
-  function wireItemRows(host){
-    if (!host) return;
-    host.addEventListener('click', async function(e){
-      var row = e.target.closest('[data-search]');
-      if (!row) return;
-
-      if (e.target.closest('[data-src-check]')){
-        var id = row.getAttribute('data-src-id');
-        var nowPurchased = !row.classList.contains('purchased');
-        // The tick lands immediately and the write follows. A row saved before item ids
-        // existed has no id, so it ticks for this view and cannot be remembered — which
-        // is still better than a dead circle.
-        row.classList.toggle('purchased', nowPurchased);
-        row.querySelector('[data-src-check]').textContent = nowPurchased ? '\u2713' : '';
-        updateItemProgress(host);
-        if (id){
-          try {
-            await sb.from('buildr_project_item_list_items')
-              .update({ is_purchased: nowPurchased }).eq('id', id);
-          } catch(_){ /* the tick stays; it reconciles on the next load */ }
-        }
-        return;
-      }
-
-      showPage('search');
-      setTimeout(function(){ runSearch(row.getAttribute('data-search')); }, 120);
-    });
-  }
+  
 
   /* THE PERSISTENT LIST ON THE SEARCH PAGE.
      The app's renderMainItemList, ported. Collapsed until opened, and the open/closed
@@ -7854,88 +7941,14 @@ html[data-theme="light"] .logo-l{display:initial}
      panel, so ticking a row in one place and reopening the other shows the same thing. */
   var mainListOpen = false;
 
-  async function renderMainItemList(){
-    var box = $('sList');
-    if (!box) return;
-
-    var blank = function(){
-      box.className = 'search-note';
-      box.textContent = 'Foreman material lists and manual searches will appear here.';
-    };
-    if (!sb || !currentUser || !activeProject){ blank(); return; }
-
-    var rows = [];
-    try {
-      // select('*'), v91's ordering — see the note on renderProjectItems.
-      var lists = await sb.from('buildr_project_item_lists')
-        .select('*').eq('project_id', activeProject)
-        .order('created_at', { ascending:false }).limit(1);
-      var latest = lists && lists.data && lists.data[0];
-      if (!latest){ blank(); return; }
-
-      var items = await sb.from('buildr_project_item_list_items')
-        .select('*').eq('item_list_id', latest.id)
-        .order('position', { ascending:true }).limit(60);
-      var irows = ((items && items.data) || []).slice().sort(function(a, b){
-        return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
-      });
-      rows = irows.length
-        ? irows.map(function(it){
-            return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
-          })
-        : String(latest.raw_text || '').split('\n')
-            .map(function(x){ return x.trim(); }).filter(Boolean)
-            .map(function(name){ return { id:'', name:name, purchased:false }; });
-    } catch(e){ blank(); return; }
-
-    if (!rows.length){ blank(); return; }
-
-    var name = (await fetchProjectName(activeProject)) || 'Project';
-    var done = rows.filter(function(r){ return r.purchased; }).length;
-    box.className = 'main-list';
-    box.innerHTML =
-      '<button type="button" id="mainListToggle" class="main-list-head" aria-expanded="' + mainListOpen + '">' +
-        '<span>' + escapeHtml(name) + ' \u00b7 POZi List</span>' +
-        '<span class="main-list-meta">' + done + ' of ' + rows.length +
-          '<span class="chev">' + (mainListOpen ? '\u25B4' : '\u25BE') + '</span></span>' +
-      '</button>' +
-      '<div id="mainListBody" class="' + (mainListOpen ? '' : 'hidden') + '">' + itemListMarkup(rows) + '</div>';
-
-    $('mainListToggle').onclick = function(){
-      mainListOpen = !mainListOpen;
-      $('mainListBody').classList.toggle('hidden', !mainListOpen);
-      this.setAttribute('aria-expanded', String(mainListOpen));
-      this.querySelector('.chev').textContent = mainListOpen ? '\u25B4' : '\u25BE';
-    };
-  }
+  
 
   // The "n of N checked" line is rendered once with the list, so it has to be nudged
   // by hand when a row is ticked. Reading the DOM rather than tracking a count keeps it
   // true no matter how the list was built.
-  function updateItemProgress(host){
-    host = host || $('projItems'); if (!host) return;
-    var prog = host.querySelector('.src-progress'); if (!prog) return;
-    var all = host.querySelectorAll('.src-row');
-    var done = host.querySelectorAll('.src-row.purchased').length;
-    prog.children[0].textContent = done + ' of ' + all.length + ' checked';
-    prog.children[1].textContent = (done === all.length && all.length)
-      ? 'List complete \u2713' : 'Tap an item to source it';
-  }
+  
 
-  function itemListMarkup(rows){
-    var done = rows.filter(function(r){ return r.purchased; }).length;
-    return '<div class="src-progress"><span>' + done + ' of ' + rows.length + ' checked</span>' +
-      '<span>' + (done === rows.length && rows.length ? 'List complete \u2713' : 'Tap an item to source it') + '</span></div>' +
-      rows.map(function(r){
-        return '<button class="src-row' + (r.purchased ? ' purchased' : '') + '" type="button"' +
-          ' data-search="' + escapeHtml(r.name) + '"' +
-          ' data-src-id="' + escapeHtml(r.id) + '">' +
-          '<span class="src-check" data-src-check>' + (r.purchased ? '\u2713' : '') + '</span>' +
-          '<span class="src-label">' + escapeHtml(r.name) + '</span>' +
-          '<span class="src-go">Source \u2192</span>' +
-        '</button>';
-      }).join('');
-  }
+  
 
     // The same rows appear in the project panel and on the search page, so one handler
     // serves both hosts rather than two that can drift apart.
