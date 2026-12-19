@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v97</span>
+    <span class="site-ver" id="siteVer">v98</span>
   </div>
 
   <div class="nav-links">
@@ -3929,82 +3929,84 @@ html[data-theme="light"] .logo-l{display:initial}
 
      Nothing about reading an item list depends on diagrams or notes, so it no longer
      shares their fate. Its own failure now says so in the panel where you can see it. */
+  /* WHAT ACTUALLY BROKE THIS, from the versions side by side.
+     v86, v88, v89 and v91 all populated, and all read:
+
+         lists  .select('id,raw_text')          .order('created_at')
+         items  .select('item_name,position')   .order('position')
+
+     v95 changed exactly one thing — the items select became
+     'id,item_name,position,is_purchased' — and the panel went empty. So created_at,
+     raw_text, item_name and position all exist and order fine; the two added names are
+     the fault, and is_purchased is the one nothing has ever INSERTED. Both writers store
+     only { item_list_id, project_id, item_name, position, user_id }; the column is
+     written, if at all, by the tick handler's update.
+
+     PostgREST rejects the WHOLE query over one unknown column and returns an error
+     object rather than throwing, so the failure read back as "no rows" and the panel
+     said "No item list yet." with complete confidence. The app never noticed because
+     select("*") names nothing.
+
+     So: v91's query shape exactly, with select('*') instead of a column list. The sort
+     stays in the database where v91 had it. Every failure now names itself. */
   async function renderProjectItems(id){
-    if (!$('projItems')) return;
-    if (!sb || !currentUser || !id){
-      setProjTool('ptList', 0, 'item', 'items');
-      $('projItems').textContent = 'No item list yet.';
-      return;
-    }
-    /* PostgREST reports a bad column, an RLS refusal or a bad filter by RETURNING an
-       error object — it does not throw. So `(lists.data) || []` quietly turned every one
-       of those into an empty array, and the panel said "No item list yet." with the same
-       confidence it uses for a project that really has no list. Those are different
-       facts and they now read differently. */
-    var showReadError = function(err){
-      console.warn('item list read failed:', err);
-      setProjTool('ptList', 0, 'item', 'items');
-      $('projItems').textContent =
-        'Could not read the item list — ' + ((err && err.message) || 'unknown error');
+    var box = $('projItems');
+    if (!box) return;
+
+    var show = function(n, html, isText){
+      setProjTool('ptList', n, 'item', 'items');
+      if (isText) box.textContent = html; else box.innerHTML = html;
     };
+    if (!sb || !currentUser || !id){ show(0, 'No item list yet.', true); return; }
 
     try {
-      /* select('*'), NOT a named column list. Naming a column that does not exist makes
-         PostgREST fail the WHOLE query, and the writers here only ever insert
-         { item_list_id, project_id, item_name, position, user_id } — is_purchased is
-         written by the tick handler and may not exist on the table at all. Asking for it
-         by name is what broke this panel; the app never did, which is the only reason it
-         kept working on the same data. Mirror the app's reads exactly. */
+      // Step 1 — v91's read, with select('*') in place of the named columns.
       var lists = await sb.from('buildr_project_item_lists')
         .select('*').eq('project_id', id)
         .order('created_at', { ascending:false }).limit(5);
-      if (lists && lists.error){ showReadError(lists.error); return; }
-
-      var listRows = (lists && lists.data) || [];
-      var listIds = listRows.map(function(x){ return x.id; });
-      if (listIds.length){
-        /* COLUMN NAMES COME FROM WHAT THE WRITERS WRITE.
-           This asked for name, title and query. The column is item_name — both surfaces
-           insert { item_list_id, project_id, item_name, position, user_id } and neither
-           has ever written any of the three this was selecting. PostgREST answers a
-           missing column with an error rather than an exception, so data came back null,
-           the list rendered empty, and the panel said "No item list yet." while the app
-           showed fourteen items for the same project. Same mistake as reading
-           buildr_project_notes.notes when the column is body. */
-        var items = await sb.from('buildr_project_item_list_items')
-          .select('*').in('item_list_id', listIds)
-          .order('position', { ascending:true }).limit(60);
-        if (items && items.error){ showReadError(items.error); return; }
-        var irows = (items && items.data) || [];
-        /* A list saved before item rows existed carries its contents in raw_text, one per
-           line. The app already falls back to that; the website did not, so those lists
-           showed as empty here and populated there. */
-        /* A list saved before item rows existed has no id to tick against, so those rows
-           come through with id null and render unticked. The app does the same — the
-           alternative is hiding the list, and a list you cannot tick still beats none. */
-        var rows = irows.length
-          ? irows.map(function(it){
-              return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
-            })
-          : String((listRows[0] && listRows[0].raw_text) || '')
-              .split('\n').map(function(x){ return x.trim(); }).filter(Boolean)
-              .map(function(name){ return { id:'', name:name, purchased:false }; });
-        setProjTool('ptList', rows.length, 'item', 'items');
-        $('projItems').innerHTML = rows.length
-          ? itemListMarkup(rows)
-          : 'No item list yet.';
-      } else {
-        setProjTool('ptList', 0, 'item', 'items');
-        $('projItems').textContent = 'No item list yet.';
+      if (lists && lists.error){
+        console.warn('item lists read failed:', lists.error);
+        show(0, 'Could not read the item list — ' + (lists.error.message || 'unknown'), true);
+        return;
       }
+      var listIds = ((lists && lists.data) || []).map(function(x){ return x.id; });
+      if (!listIds.length){ show(0, 'No item list yet.', true); return; }
+
+      /* Step 2 — the rows. The ORDER BY is v91's and is proven; only the select changed.
+         Keeping it in the database matters for .limit(60): without it you get an
+         arbitrary sixty rows and then sort them, which is not the first sixty. */
+      var items = await sb.from('buildr_project_item_list_items')
+        .select('*').in('item_list_id', listIds)
+        .order('position', { ascending:true }).limit(60);
+      if (items && items.error){
+        console.warn('item rows read failed:', items.error);
+        show(0, 'Could not read the items — ' + (items.error.message || 'unknown'), true);
+        return;
+      }
+      var irows = ((items && items.data) || []).slice().sort(function(a, b){
+        return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
+      });
+
+      var rows = irows.map(function(it){
+        return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
+      }).filter(function(r){ return r.name; });
+
+      /* Step 3 — only if there are no item rows at all. A list saved before item rows
+         existed keeps its contents in raw_text, one per line. Read separately so that a
+         table without a raw_text column cannot take down the rows above. */
+      if (!rows.length){
+        var blob = await sb.from('buildr_project_item_lists')
+          .select('*').in('id', listIds).limit(5);
+        var first = (blob && blob.data && blob.data[0]) || null;
+        rows = String((first && first.raw_text) || '')
+          .split('\n').map(function(x){ return x.trim(); }).filter(Boolean)
+          .map(function(name){ return { id:'', name:name, purchased:false }; });
+      }
+
+      show(rows.length, rows.length ? itemListMarkup(rows) : 'No item list yet.', !rows.length);
     } catch(e){
-      /* Say WHAT failed. "Could not load" told us only that the catch ran, which cost a
-         round trip to learn nothing. An exception here is a real fault — a bad call, a
-         client that is not ready — and its message names it. */
       console.warn('item list load failed:', e);
-      setProjTool('ptList', 0, 'item', 'items');
-      $('projItems').textContent =
-        'Could not load the item list — ' + ((e && e.message) || String(e));
+      show(0, 'Could not load the item list — ' + ((e && e.message) || String(e)), true);
     }
   }
 
@@ -7864,17 +7866,19 @@ html[data-theme="light"] .logo-l{display:initial}
 
     var rows = [];
     try {
+      // select('*'), v91's ordering — see the note on renderProjectItems.
       var lists = await sb.from('buildr_project_item_lists')
         .select('*').eq('project_id', activeProject)
         .order('created_at', { ascending:false }).limit(1);
       var latest = lists && lists.data && lists.data[0];
       if (!latest){ blank(); return; }
 
-      // select('*') for the same reason as renderProjectItems — see the note there.
       var items = await sb.from('buildr_project_item_list_items')
         .select('*').eq('item_list_id', latest.id)
         .order('position', { ascending:true }).limit(60);
-      var irows = (items && items.data) || [];
+      var irows = ((items && items.data) || []).slice().sort(function(a, b){
+        return (Number(a && a.position) || 0) - (Number(b && b.position) || 0);
+      });
       rows = irows.length
         ? irows.map(function(it){
             return { id: it.id || '', name: it.item_name || '', purchased: !!it.is_purchased };
