@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v96</span>
+    <span class="site-ver" id="siteVer">v97</span>
   </div>
 
   <div class="nav-links">
@@ -3936,10 +3936,30 @@ html[data-theme="light"] .logo-l{display:initial}
       $('projItems').textContent = 'No item list yet.';
       return;
     }
+    /* PostgREST reports a bad column, an RLS refusal or a bad filter by RETURNING an
+       error object — it does not throw. So `(lists.data) || []` quietly turned every one
+       of those into an empty array, and the panel said "No item list yet." with the same
+       confidence it uses for a project that really has no list. Those are different
+       facts and they now read differently. */
+    var showReadError = function(err){
+      console.warn('item list read failed:', err);
+      setProjTool('ptList', 0, 'item', 'items');
+      $('projItems').textContent =
+        'Could not read the item list — ' + ((err && err.message) || 'unknown error');
+    };
+
     try {
-        var lists = await sb.from('buildr_project_item_lists')
-          .select('id,raw_text').eq('project_id', id)
-          .order('created_at', { ascending:false }).limit(5);
+      /* select('*'), NOT a named column list. Naming a column that does not exist makes
+         PostgREST fail the WHOLE query, and the writers here only ever insert
+         { item_list_id, project_id, item_name, position, user_id } — is_purchased is
+         written by the tick handler and may not exist on the table at all. Asking for it
+         by name is what broke this panel; the app never did, which is the only reason it
+         kept working on the same data. Mirror the app's reads exactly. */
+      var lists = await sb.from('buildr_project_item_lists')
+        .select('*').eq('project_id', id)
+        .order('created_at', { ascending:false }).limit(5);
+      if (lists && lists.error){ showReadError(lists.error); return; }
+
       var listRows = (lists && lists.data) || [];
       var listIds = listRows.map(function(x){ return x.id; });
       if (listIds.length){
@@ -3952,9 +3972,9 @@ html[data-theme="light"] .logo-l{display:initial}
            showed fourteen items for the same project. Same mistake as reading
            buildr_project_notes.notes when the column is body. */
         var items = await sb.from('buildr_project_item_list_items')
-          .select('id,item_name,position,is_purchased').in('item_list_id', listIds)
+          .select('*').in('item_list_id', listIds)
           .order('position', { ascending:true }).limit(60);
-        if (items && items.error) console.warn('item list read failed:', items.error);
+        if (items && items.error){ showReadError(items.error); return; }
         var irows = (items && items.data) || [];
         /* A list saved before item rows existed carries its contents in raw_text, one per
            line. The app already falls back to that; the website did not, so those lists
@@ -3978,9 +3998,13 @@ html[data-theme="light"] .logo-l{display:initial}
         $('projItems').textContent = 'No item list yet.';
       }
     } catch(e){
+      /* Say WHAT failed. "Could not load" told us only that the catch ran, which cost a
+         round trip to learn nothing. An exception here is a real fault — a bad call, a
+         client that is not ready — and its message names it. */
       console.warn('item list load failed:', e);
       setProjTool('ptList', 0, 'item', 'items');
-      $('projItems').textContent = 'Could not load the item list. Pull down to refresh.';
+      $('projItems').textContent =
+        'Could not load the item list — ' + ((e && e.message) || String(e));
     }
   }
 
@@ -4329,7 +4353,14 @@ html[data-theme="light"] .logo-l{display:initial}
     if ($('projNew')) $('projNew').style.display = 'none';
     if ($('photoStatus')){ $('photoStatus').textContent = ''; $('photoStatus').className = 'chat-status'; }
     renderProjectPhotos();
-    renderProjectItems(id);
+    /* Reported alongside the panel rather than swallowed: this call runs much earlier in
+       openProject than the old inline read did, so a client that is not ready yet is a
+       real possibility and must not look like an empty list. */
+    renderProjectItems(id).catch(function(e){
+      console.warn('renderProjectItems rejected:', e);
+      if ($('projItems')) $('projItems').textContent =
+        'Could not load the item list — ' + ((e && e.message) || String(e));
+    });
     $('projChat').innerHTML = '<div class="msg bot thinking">Loading…</div>';
     $('projNotes').textContent = '';
     $('projItems').textContent = '';
@@ -7834,13 +7865,14 @@ html[data-theme="light"] .logo-l{display:initial}
     var rows = [];
     try {
       var lists = await sb.from('buildr_project_item_lists')
-        .select('id,raw_text').eq('project_id', activeProject)
+        .select('*').eq('project_id', activeProject)
         .order('created_at', { ascending:false }).limit(1);
       var latest = lists && lists.data && lists.data[0];
       if (!latest){ blank(); return; }
 
+      // select('*') for the same reason as renderProjectItems — see the note there.
       var items = await sb.from('buildr_project_item_list_items')
-        .select('id,item_name,position,is_purchased').eq('item_list_id', latest.id)
+        .select('*').eq('item_list_id', latest.id)
         .order('position', { ascending:true }).limit(60);
       var irows = (items && items.data) || [];
       rows = irows.length
