@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v102</span>
+    <span class="site-ver" id="siteVer">v103</span>
   </div>
 
   <div class="nav-links">
@@ -5378,12 +5378,34 @@ html[data-theme="light"] .logo-l{display:initial}
     // identical search without a ZIP showed products. Neither call may now
     // decide the outcome alone: each resolves to rows or an empty array, and the
     // error only shows when BOTH come back with nothing.
+    /* ONE RETRY, LIKE THE APP HAS ALWAYS HAD.
+       DataForSEO's Live endpoint averages ~6s but the tail runs long: the same search
+       took 4.2s one minute and over 9s the next on 2026-12-20. Netlify kills a function
+       at 10s and we cap ourselves just under that, so a slow run returns a clean
+       "timed out upstream" — which the website then showed the user as a dead end.
+
+       The app has retried once since this was written (fetchOrganicRows). The website
+       never did, which is the whole reason the same search succeeds in one and fails in
+       the other. A second attempt is a fresh invocation with its own 10 seconds, and
+       the tail rarely repeats back to back.
+
+       A newer search abandons the retry: `run` is compared to searchRun exactly as the
+       app compares runId, so an abandoned search cannot overwrite a newer one. */
+    var ORGANIC_RETRY_DELAY_MS = 600;
     var organicPromise = (async function(){
       try {
         var organic = await poziFetch(ORGANIC_ENDPOINT, payload);
         return { rows: normalizeRows(organic, 'organic'), error: '' };
-      } catch(e){
-        return { rows: [], error: e && e.message ? e.message : 'Quick links failed.' };
+      } catch(first){
+        if (run !== searchRun) return { rows: [], error: '' };
+        await new Promise(function(r){ setTimeout(r, ORGANIC_RETRY_DELAY_MS); });
+        if (run !== searchRun) return { rows: [], error: '' };
+        try {
+          var again = await poziFetch(ORGANIC_ENDPOINT, payload);
+          return { rows: normalizeRows(again, 'organic'), error: '' };
+        } catch(e){
+          return { rows: [], error: e && e.message ? e.message : 'Quick links failed.' };
+        }
       }
     })();
 
