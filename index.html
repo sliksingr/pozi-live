@@ -1663,7 +1663,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v101</span>
+    <span class="site-ver" id="siteVer">v102</span>
   </div>
 
   <div class="nav-links">
@@ -5290,13 +5290,23 @@ html[data-theme="light"] .logo-l{display:initial}
      This is a safety net, not the retailer policy — that lives in the backend
      allow-list. Written identically in the app so the two cannot disagree about what
      counts as a usable result.                                                        */
+  /* GOTO LINKS ARE NOT JUNK ANY MORE.
+     This used to reject any url containing /goto?, written back when those were
+     Google's tracking cruft. Since late August 2026 Google links EVERY organic result
+     through google.com/goto, and DataForSEO does not unwrap them in Live mode, so this
+     guard was discarding every result we had. The server log showed it plainly:
+     9 results in, 6 passed the retailer filter, 0 reached the page.
+
+     A goto link resolves to the real page when clicked, so it is a usable result. What
+     is still junk is a bare google.com link going nowhere in particular. */
   function isUsableResult(r){
     var url = String((r && r.url) || '');
     if (!url) return false;
+    var isGoto = url.indexOf('/goto?') > -1;
     var host = '';
     try { host = new URL(url).hostname.replace(/^www\./, ''); } catch(e){ host = ''; }
-    if (host === 'google.com' || host === 'google.co.uk') return false;
-    if (url.indexOf('/goto?') > -1 || url.indexOf('/url?') > -1) return false;
+    if (!isGoto && (host === 'google.com' || host === 'google.co.uk')) return false;
+    if (!isGoto && url.indexOf('/url?') > -1) return false;
     if (/\bundefined\b/i.test(String((r && r.title) || ''))) return false;
     return true;
   }
