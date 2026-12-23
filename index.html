@@ -1467,6 +1467,46 @@ html[data-theme="light"]{
 .res-price{font-family:var(--fh);font-weight:800;color:var(--green);font-size:14px;margin-top:9px}
 .res-note{grid-column:1/-1;padding:26px;border-radius:16px;border:1px dashed var(--border);text-align:center;color:var(--muted);font-size:13.5px;line-height:1.7}
 
+/* ── Local stores ──────────────────────────────────────────────────────
+   A list, not a card grid. These are places to drive to, so the useful
+   comparison is one against the next by distance — which a single column
+   reads far faster than tiles do. */
+.lstore{margin-top:18px;background:var(--panel);border:1px solid var(--border);border-radius:16px;overflow:hidden}
+.lstore-head{
+  display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:14px 16px 11px;
+  font-family:var(--fh);font-size:9.5px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--green);border-bottom:1px solid var(--border);
+}
+.lstore-head em{color:var(--muted-2);font-style:normal;letter-spacing:.4px;text-transform:none;font-size:11px}
+.lstore-row{display:flex;align-items:center;gap:12px;padding:11px 16px;border-bottom:1px solid var(--border)}
+.lstore-row:last-of-type{border-bottom:0}
+.lstore-main{flex:1;min-width:0}
+.lstore-name{display:block;font-size:13.5px;line-height:1.3;color:var(--text);font-weight:600}
+.lstore-meta{display:block;font-size:11px;color:var(--muted);line-height:1.5;margin-top:2px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lstore-meta a{color:var(--muted);text-decoration:none;border-bottom:1px solid var(--border)}
+.lstore-mi{flex:none;font-family:var(--fh);font-weight:800;font-size:12px;color:var(--green);
+  min-width:52px;text-align:right}
+.lstore-go{
+  flex:none;font-family:var(--fh);font-size:10px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;
+  color:var(--green);text-decoration:none;border:1px solid var(--border);border-radius:9px;padding:7px 10px;
+  transition:border-color .18s;white-space:nowrap;
+}
+.lstore-go:hover{border-color:rgba(var(--green-rgb),.4)}
+.lstore-foot{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:12px 16px;background:rgba(0,0,0,.02)}
+.lstore-web{font-size:12px;font-weight:600;color:var(--green);text-decoration:none}
+/* ODbL requires this to be visible wherever the data is shown. Do not remove it
+   or hide it behind a tap: https://osmfoundation.org/wiki/Attribution */
+.lstore-attr{font-size:10.5px;color:var(--muted-2)}
+.lstore-attr a{color:var(--muted-2)}
+@media(max-width:560px){
+  .lstore-row{flex-wrap:wrap}
+  .lstore-main{flex:1 1 100%;order:1}
+  .lstore-mi{order:2;text-align:left;min-width:0}
+  .lstore-go{order:3;margin-left:auto}
+}
+
 @media(max-width:900px){
   .detail-grid{grid-template-columns:1fr}
   .search-row{grid-template-columns:1fr}
@@ -1663,7 +1703,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v103</span>
+    <span class="site-ver" id="siteVer">v105</span>
   </div>
 
   <div class="nav-links">
@@ -2210,6 +2250,10 @@ html[data-theme="light"] .logo-l{display:initial}
     <!-- The list lives ABOVE the results and in its own element: runSearch writes into
          #sResults, so anything sharing that host would be wiped by the first search. -->
     <div id="sList"></div>
+
+    <!-- Local stores. Its own host for the same reason #sList has one: runSearch
+         owns #sResults and wipes it on every search. -->
+    <div id="sStores"></div>
 
     <div class="res-grid" id="sResults">
       <div class="res-note">Search a product to see retailers and prices near you.</div>
@@ -5140,6 +5184,7 @@ html[data-theme="light"] .logo-l{display:initial}
      product cards and prices.                                              */
   var ORGANIC_ENDPOINT = '/.netlify/functions/pozi-search';
   var PRODUCT_ENDPOINT = '/.netlify/functions/pozi-product-search';
+  var STORES_ENDPOINT  = '/.netlify/functions/pozi-local-stores';
   var searchRun = 0;
 
   /* ── Location ──────────────────────────────────────────────────────────
@@ -5263,6 +5308,105 @@ html[data-theme="light"] .logo-l{display:initial}
     });
   }
 
+  /* ── LOCAL STORES ───────────────────────────────────────────────────────
+     Nearby building-supply stores from POZi's own copy of OpenStreetMap, served
+     by pozi-local-stores. One indexed Supabase read: no search engine upstream,
+     nothing to time out, nothing billed per search.
+
+     This panel is ADDITIVE. It paints in well under a second and sits above the
+     DataForSEO results, which continue unchanged below it. Every failure path
+     here is silent — an empty panel is acceptable, a broken search page is not.
+
+     These four functions are declared at the TOP LEVEL of the IIFE on purpose.
+     On v94 the item-list helpers were declared inside the page's init function
+     while their callers sat out here, and Safari threw "Can't find variable" on
+     every call. scopetest.js exists to catch exactly that. Do not indent these
+     into another function. */
+
+  function storeDistanceLabel(mi){
+    if (typeof mi !== 'number' || !isFinite(mi)) return '';
+    return (mi < 10 ? mi.toFixed(1) : String(Math.round(mi))) + ' mi';
+  }
+
+  // Digits only, with the leading +1 kept, so tel: works from a phone.
+  function telHref(phone){
+    var d = String(phone || '').replace(/[^\d+]/g, '');
+    return d.length >= 10 ? 'tel:' + d : '';
+  }
+
+  function localStoreRow(s){
+    var tel = telHref(s.phone);
+    var bits = [];
+    if (s.address) bits.push(escapeHtml(s.address));
+    if (tel) bits.push('<a href="' + escapeHtml(tel) + '">' + escapeHtml(s.phone) + '</a>');
+    else if (s.phone) bits.push(escapeHtml(s.phone));
+
+    return '<div class="lstore-row">' +
+      '<span class="lstore-mi">' + escapeHtml(storeDistanceLabel(s.distance_mi)) + '</span>' +
+      '<span class="lstore-main">' +
+        '<span class="lstore-name">' + escapeHtml(s.name || '') + '</span>' +
+        (bits.length ? '<span class="lstore-meta">' + bits.join(' &middot; ') + '</span>' : '') +
+      '</span>' +
+      (s.search_url
+        ? '<a class="lstore-go" href="' + escapeHtml(s.search_url) + '" target="_blank" rel="noopener">Check stock</a>'
+        : '') +
+      '</div>';
+  }
+
+  function localStoresMarkup(data, q){
+    var stores = (data && data.stores) || [];
+    if (!stores.length) return '';
+
+    var attr = (data && data.attribution) || {};
+    var where = locLabel();
+
+    return '<div class="lstore">' +
+      '<div class="lstore-head"><span>Stores near you</span>' +
+        (where ? '<em>' + escapeHtml(where) + '</em>' : '') +
+      '</div>' +
+      stores.map(localStoreRow).join('') +
+      '<div class="lstore-foot">' +
+        (data.web_search_url
+          ? '<a class="lstore-web" href="' + escapeHtml(data.web_search_url) +
+            '" target="_blank" rel="noopener">Search the web for “' + escapeHtml(q) + '”</a>'
+          : '<span></span>') +
+        '<span class="lstore-attr">' +
+          (attr.url
+            ? '<a href="' + escapeHtml(attr.url) + '" target="_blank" rel="noopener">' +
+              escapeHtml(attr.text || '© OpenStreetMap contributors') + '</a>'
+            : escapeHtml(attr.text || '© OpenStreetMap contributors')) +
+        '</span>' +
+      '</div>' +
+    '</div>';
+  }
+
+  /* Never throws and never rejects. The caller does not await it: a slow or
+     broken store lookup must not hold up, or take down, the product search. */
+  async function renderLocalStores(q, run){
+    var host = $('sStores');
+    if (!host) return;
+    host.innerHTML = '';
+    if (!siteCoord) return;              // no coordinates, nothing to measure from
+
+    var parts = String(siteCoord).split(',');
+    var lat = Number(parts[0]), lon = Number(parts[1]);
+    if (!isFinite(lat) || !isFinite(lon)) return;
+
+    try {
+      var res = await fetch(STORES_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lat: lat, lon: lon, q: q, zip: siteZip, limit: 6 })
+      });
+      var data = await res.json().catch(function(){ return null; });
+      if (run !== searchRun) return;     // a newer search has started
+      if (!res.ok || !data || data.ok === false) return;
+      host.innerHTML = localStoresMarkup(data, q);
+    } catch(e){
+      console.warn('local stores lookup failed:', e && e.message ? e.message : e);
+    }
+  }
+
   function resultCard(r){
     var url = r.url || '#';
     return '<a class="res-card" href="' + escapeHtml(url) + '" target="_blank" rel="noopener">' +
@@ -5359,6 +5503,10 @@ html[data-theme="light"] .logo-l{display:initial}
     $('sStatus').textContent = 'Searching…';
     $('sStatus').className = 'chat-status';
     grid.innerHTML = '<div class="res-note">Searching for “' + escapeHtml(q) + '”…</div>';
+
+    // Deliberately NOT awaited. This answers from our own database in well under
+    // a second, so the page has something useful on it while DataForSEO works.
+    renderLocalStores(q, run);
 
     // Keep the keyword lean when we have coordinates — the geo-targeting is
     // doing the work, and a shorter query is far less likely to hit the 9s cap.
