@@ -1428,6 +1428,19 @@ html[data-theme="light"]{
 .src-check:hover{border-color:var(--green)}
 .src-row.purchased .src-check{background:var(--green);border-color:var(--green)}
 .src-row.purchased .src-label{opacity:.5;text-decoration:line-through}
+/* Where the two groups meet. No label and no rule: a tick and a strikethrough
+   already say what a row is, and any wording here would have to assume WHY it was
+   ticked — bought, already owned, finished with. Just a little air, so the eye sees
+   two groups without being told. Hidden until something is actually ticked, so an
+   untouched list looks exactly as it did before. It stays in the DOM either way
+   because a moving row needs something to be inserted against. */
+.src-divider{height:9px}
+.src-divider[hidden]{display:none}
+/* Arrival, not departure: the row is already in its new place, so a write that fails
+   can put it straight back without an animation half-finished behind it. */
+@keyframes srcLanded{from{opacity:.25;transform:translateY(-7px)}to{opacity:1;transform:none}}
+.src-row.src-moved{animation:srcLanded .22s ease-out}
+@media (prefers-reduced-motion:reduce){.src-row.src-moved{animation:none}}
 .src-label{flex:1;min-width:0}
 .src-go{font-size:11px;font-weight:900;color:var(--green);flex:0 0 auto}
 .item-chip{
@@ -1703,7 +1716,7 @@ html[data-theme="light"] .logo-l{display:initial}
       <div class="logo-word">POZ<span class="pozi-i"><span class="stem">ı</span><span class="dot"></span><span class="beam"></span></span><span class="go">Go</span></div>
       <div class="nav-tag"><span class="aiop">All in one place.</span></div>
     </div>
-    <span class="site-ver" id="siteVer">v105</span>
+    <span class="site-ver" id="siteVer">v106</span>
   </div>
 
   <div class="nav-links">
@@ -4031,6 +4044,7 @@ html[data-theme="light"] .logo-l{display:initial}
         var paint = function(on){
           row.classList.toggle('purchased', on);
           mark.textContent = on ? '\u2713' : '';
+          moveItemRow(host, row, on);
           updateItemProgress(host);
         };
 
@@ -4129,19 +4143,70 @@ html[data-theme="light"] .logo-l{display:initial}
         ? 'List complete \u2713' : 'Tap an item to source it';
     }
 
+  /* CHECKED ITEMS SIT BELOW UNCHECKED ONES. ALWAYS.
+     Stated as an invariant rather than as "move it down when ticked", because the
+     movement version only covers half of it: tick something by mistake, untick it,
+     and in the Notes app it stays down among the done ones. Then the line stops
+     meaning anything, and "everything below here is in the cart" — which is the
+     whole value of the thing at a glance in an aisle — is no longer true.
+     With the rule written this way both directions fall out of it for free.
+     A stable sort keeps each group in its saved order; only the groups move. */
+  function sortItemRows(rows){
+      return rows.map(function(r, i){ return { r:r, i:i }; })
+        .sort(function(a, b){
+          var ap = a.r.purchased ? 1 : 0, bp = b.r.purchased ? 1 : 0;
+          return ap - bp || a.i - b.i;
+        })
+        .map(function(x){ return x.r; });
+    }
+
   function itemListMarkup(rows){
+      var sorted = sortItemRows(rows);
       var done = rows.filter(function(r){ return r.purchased; }).length;
-      return '<div class="src-progress"><span>' + done + ' of ' + rows.length + ' checked</span>' +
-        '<span>' + (done === rows.length && rows.length ? 'List complete \u2713' : 'Tap an item to source it') + '</span></div>' +
-        rows.map(function(r){
-          return '<button class="src-row' + (r.purchased ? ' purchased' : '') + '" type="button"' +
-            ' data-search="' + escapeHtml(r.name) + '"' +
-            ' data-src-id="' + escapeHtml(r.id) + '">' +
-            '<span class="src-check" data-src-check>' + (r.purchased ? '\u2713' : '') + '</span>' +
-            '<span class="src-label">' + escapeHtml(r.name) + '</span>' +
-            '<span class="src-go">Source \u2192</span>' +
-          '</button>';
-        }).join('');
+      var out = '<div class="src-progress"><span>' + done + ' of ' + rows.length + ' checked</span>' +
+        '<span>' + (done === rows.length && rows.length ? 'List complete \u2713' : 'Tap an item to source it') + '</span></div>';
+
+      // The line itself, placed where the two groups meet. It is in the markup even
+      // when nothing is ticked so a row has something to be inserted against; CSS
+      // hides it until it is actually separating two things.
+      var first = sorted.findIndex(function(r){ return r.purchased; });
+      var cut = first === -1 ? sorted.length : first;
+
+      var rowHtml = function(r){
+        return '<button class="src-row' + (r.purchased ? ' purchased' : '') + '" type="button"' +
+          ' data-search="' + escapeHtml(r.name) + '"' +
+          ' data-src-id="' + escapeHtml(r.id) + '">' +
+          '<span class="src-check" data-src-check>' + (r.purchased ? '\u2713' : '') + '</span>' +
+          '<span class="src-label">' + escapeHtml(r.name) + '</span>' +
+          '<span class="src-go">Source \u2192</span>' +
+        '</button>';
+      };
+
+      out += sorted.slice(0, cut).map(rowHtml).join('');
+      out += '<div class="src-divider" data-src-divider' + (done ? '' : ' hidden') + '></div>';
+      out += sorted.slice(cut).map(rowHtml).join('');
+      return out;
+    }
+
+  /* Move one row across the line, in place, without re-rendering the list.
+     Re-rendering would lose the scroll position halfway down a long list — the exact
+     moment someone is standing in an aisle working through it. Ticked rows go to the
+     BOTTOM, so several ticked in a row keep the order they were ticked in. Unticked
+     ones come back to the bottom of the unticked group, right above the line: not
+     where they started, which would mean remembering every original position, but
+     within a thumb's reach of the tap that just corrected the mistake. */
+  function moveItemRow(host, row, purchased){
+      if (!host || !row) return;
+      var line = host.querySelector('[data-src-divider]');
+      if (!line) return;
+      if (purchased) host.appendChild(row);
+      else host.insertBefore(row, line);
+      line.hidden = !host.querySelector('.src-row.purchased');
+      // Animate its arrival rather than its departure: the row is already where it
+      // belongs, so a failed write can put it straight back with nothing to unwind.
+      row.classList.remove('src-moved');
+      void row.offsetWidth;
+      row.classList.add('src-moved');
     }
 
     async function renderProjectItems(id){
