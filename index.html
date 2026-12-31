@@ -318,18 +318,24 @@ nav{
 .logo-word{font-family:var(--fh);font-weight:800;font-size:21px;letter-spacing:-1px;line-height:1}
 /* The dot on the "i" fires off like a beam and resets — the POZi signature. */
 .logo-word .i,.foreman-title .i{color:var(--green)}
-.pozi-i{position:relative;display:inline-flex;justify-content:center;color:var(--green)}
+/* letter-spacing:-1px on .logo-word applies INSIDE this box too, so the box is a
+   pixel narrower than the stem's advance and the dot — centred on the box —
+   lands half a pixel left. Invisible once Syne is up; plainly visible on a cold
+   load, because the stylesheet uses display=swap and the wordmark renders in a
+   fallback first, where the metrics differ more. Zero here makes the dot's
+   alignment independent of which font happens to be loaded. */
+.pozi-i{position:relative;display:inline-flex;justify-content:center;color:var(--green);letter-spacing:0}
 .pozi-i .stem{color:var(--green)}
 .pozi-i .dot{
   position:absolute;top:.04em;left:50%;transform:translateX(-50%);
   width:.19em;height:.19em;border-radius:50%;background:var(--green);
   box-shadow:0 0 6px var(--green),0 0 12px rgba(var(--green-rgb),.45);
-  animation:iDot 2.6s ease-in-out infinite;
+  animation:iDot 2.5s ease-in-out infinite;   /* 2.5s matches the app */
 }
 .pozi-i .beam{
   position:absolute;top:.125em;left:50%;height:.07em;width:0;border-radius:4px;
   background:linear-gradient(90deg,var(--green),rgba(var(--green-rgb),.55),transparent);
-  transform-origin:left center;animation:iBeam 2.6s ease-in-out infinite;pointer-events:none;
+  transform-origin:left center;animation:iBeam 2.5s ease-in-out infinite;  /* 2.5s matches the app */pointer-events:none;
 }
 @keyframes iDot{
   0%,26%   {transform:translateX(-50%) scale(1);opacity:1}
@@ -4744,7 +4750,11 @@ html[data-theme="light"] .logo-l{display:initial}
         headers: authHeaders,
         body: JSON.stringify({
           messages: turnsForServer,
-          session_id: foremanSessionId()
+          session_id: foremanSessionId(),
+          // The ZIP already set for finding local stores. Foreman uses it to look up
+          // figures a local authority sets — frost depth, snow load, seismic,
+          // wind speed — rather than guessing them. Nothing else.
+          zip: (localStorage.getItem('pozi_zip') || '').slice(0, 5)
         })
       });
 
@@ -4761,7 +4771,8 @@ html[data-theme="light"] .logo-l{display:initial}
             headers: authHeaders,
             body: JSON.stringify({
               messages: turnsForServer,
-              session_id: foremanSessionId()
+              session_id: foremanSessionId(),
+              zip: (localStorage.getItem('pozi_zip') || '').slice(0, 5)
             })
           });
         } else {
@@ -5065,8 +5076,10 @@ html[data-theme="light"] .logo-l{display:initial}
           : { 'Content-Type':'application/json' },
         body: JSON.stringify(isUpdate
           ? { mode:'plan', messages: turns, session_id: 'proj_' + activeProject,
-              previous_notes: prior.notes, revisions: revisionsForPrompt(prior.revisions) }
-          : { mode:'plan', messages: turns, session_id: 'proj_' + activeProject })
+              previous_notes: prior.notes, revisions: revisionsForPrompt(prior.revisions),
+              zip: (localStorage.getItem('pozi_zip') || '').slice(0, 5) }
+          : { mode:'plan', messages: turns, session_id: 'proj_' + activeProject,
+              zip: (localStorage.getItem('pozi_zip') || '').slice(0, 5) })
       });
       if (!res.ok || !res.body){
         var ed = await res.json().catch(function(){ return {}; });
@@ -6390,7 +6403,10 @@ html[data-theme="light"] .logo-l{display:initial}
      A cap refusal carries next_at. The server sends an INSTANT and never a clock time,
      because it has no idea what time zone the person is in; turning it into a local time
      is this side's job, the same division of labour the chat limits already use. */
-  function showDiagStatus(msg, payload){
+  /* `kind` is "err" unless told otherwise, because almost every caller is a failure.
+     The exception matters though: a success line like "Diagram deleted." must not come
+     up red. Mirrored exactly in the app's copy of this function. */
+  function showDiagStatus(msg, payload, kind){
     var slot = $('diagStatus');
     if (!slot) return;
     var capped = !!(payload && payload.capped);
@@ -6408,7 +6424,8 @@ html[data-theme="light"] .logo-l{display:initial}
       }
     }
     slot.textContent = text;
-    slot.className = 'chat-status' + (capped ? ' diag-blocked' : ' err');
+    slot.className = 'chat-status'
+      + (capped ? ' diag-blocked' : kind === 'ok' ? ' ok' : ' err');
   }
 
   async function makeDiagramWeb(measurements){
@@ -6422,7 +6439,11 @@ html[data-theme="light"] .logo-l{display:initial}
       var res = await fetch(POZI_DIAGRAM_ENDPOINT, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
-        body: JSON.stringify({ action:'generate', project_id: activeProject, measurements: measurements || '', view: diagView })
+        // The ZIP already set for finding local stores. It picks the guard-height
+        // minimum for the state the job is in — 42in in California, 36in where the
+        // model code stands. Not sent for anything else, and not stored server-side.
+        body: JSON.stringify({ action:'generate', project_id: activeProject, measurements: measurements || '', view: diagView,
+                               zip: (localStorage.getItem('pozi_zip') || '').slice(0, 5) })
       });
       var out = await res.json().catch(function(){ return null; });
       if (!res.ok || !out || !out.ok){
